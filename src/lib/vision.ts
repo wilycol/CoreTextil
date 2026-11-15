@@ -27,19 +27,33 @@ export type VisionResult = {
   materialsCostCop: number;
 };
 
+export type VisionPhotoInput = {
+  imageBase64: string; // sin prefijo data:
+  mimeType: string; // "image/jpeg" | "image/png" | "image/webp"
+  label?: string; // e.g. "Frente", "Espalda", "Detalle"
+};
+
 const VALID_MACHINES = new Set(["plana", "fileteadora", "collarin"]);
 
 const PROMPT = `Eres un experto en producción de confección textil colombiana (Cúcuta).
-Analiza la foto o boceto de la prenda y responde SOLO con JSON válido, sin markdown:
+Analiza las fotografías o bocetos de cualquier tipo de prenda textil (superior: camisetas, franelas, polos, camisas, chaquetas; o inferior: pantalones, jeans, shorts, bermudas, faldas, sudaderas).
+Se pueden suministrar de 1 a 5 perspectivas industriales estándar:
+1. Frente (Vista Frontal Extendida).
+2. Espalda / Reverso Estructural (Posterior completo, cotilla, pinzas o bolsillos traseros).
+3. Uniones Estructurales (Sisas y unión de mangas en superiores; o tiro, entrepierna y costados en inferiores).
+4. Ajustes y Cierres (Cuello redondo, rib, perilla polo/botones en superiores; o pretina, pasadores, cremallera/jota en inferiores).
+5. Costura Interna y Detalles (Revés de puntada overlock/collarín/plana, dobladillos, bolsillos o bordados).
+
+Examina e integra TODAS las vistas suministradas para obtener un análisis técnico completo de despiece y ruta de ensamble. Responde SOLO con JSON válido, sin markdown:
 {
   "name": "nombre corto de la prenda en español",
   "parts": [{"code": "FRE", "name": "Frente", "material": "tela principal"}],
-  "operations": [{"name": "Filetear hombros", "machine": "fileteadora|plana|collarin", "sam": 0.5}],
+  "operations": [{"name": "Filetear hombros / Cerrar entrepierna", "machine": "fileteadora|plana|collarin", "sam": 0.5}],
   "materials": [{"name": "Tela principal jersey", "unit": "m|unidad", "qty": 0.45, "unit_cost_cop": 8000}],
   "suggested_base_rate_cop": 4000
 }
 Reglas:
-- parts: despiece completo (4 a 8 piezas), códigos de 2-3 letras en mayúsculas.
+- parts: despiece completo (4 a 8 piezas), códigos de 2-3 letras en mayúsculas. Identifica todas las piezas según el tipo de prenda (delantero, trasero, mangas, pretina, bolsillos, perillas, etc.).
 - operations: ruta secuencial de ensamble (4 a 8 pasos), solo máquinas plana, fileteadora o collarin.
 - sam: minutos estándar por operación (decimales realistas).
 - materials: 2 a 6 materiales con consumo por prenda y precio de mercado colombiano realista (tela en metros, insumos por unidad, hilo en metros).
@@ -124,12 +138,24 @@ function buildVisionResult(
 }
 
 export async function generateDNAFromImage(input: {
-  imageBase64: string; // sin prefijo data:
-  mimeType: string; // "image/jpeg" | "image/png" | "image/webp"
+  imageBase64?: string; // sin prefijo data (compatibilidad)
+  mimeType?: string; // "image/jpeg" | "image/png" | "image/webp"
+  photos?: VisionPhotoInput[]; // soporte multi-foto (hasta 5 vistas)
   referenceCode: string;
   baseRateCop: number;
   hintName?: string;
 }): Promise<VisionResult> {
+  const photosList: VisionPhotoInput[] =
+    input.photos && input.photos.length > 0
+      ? input.photos
+      : input.imageBase64 && input.mimeType
+        ? [{ imageBase64: input.imageBase64, mimeType: input.mimeType, label: "Vista Principal" }]
+        : [];
+
+  if (photosList.length === 0) {
+    throw new Error("No se suministró ninguna foto para el análisis.");
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     const fallback = inferGarmentDNA({
@@ -150,21 +176,31 @@ export async function generateDNAFromImage(input: {
     };
   }
 
-  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+  const promptText = input.hintName
+    ? `${PROMPT}\nLa marca la describe como: "${input.hintName}". Se adjuntan ${photosList.length} fotografía(s) de la prenda.`
+    : `${PROMPT}\nSe adjuntan ${photosList.length} fotografía(s) de la prenda para un análisis integral de todas sus vistas.`;
+
+  const parts: any[] = [{ text: promptText }];
+  photosList.forEach((p, idx) => {
+    if (p.label) {
+      parts.push({ text: `[Fotografía ${idx + 1} - ${p.label}]` });
+    }
+    parts.push({
+      inline_data: {
+        mime_type: p.mimeType,
+        data: p.imageBase64,
+      },
+    });
+  });
 
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: input.hintName ? `${PROMPT}\nLa marca la describe como: "${input.hintName}".` : PROMPT },
-            { inline_data: { mime_type: input.mimeType, data: input.imageBase64 } },
-          ],
-        },
-      ],
+      contents: [{ parts }],
       generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
     }),
   });

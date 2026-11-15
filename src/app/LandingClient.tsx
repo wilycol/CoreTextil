@@ -47,7 +47,6 @@ export default function LandingClient() {
   const [isRotated, setIsRotated] = useState(false);
   const [demoPreset, setDemoPreset] = useState<"in_progress" | "bottleneck" | "completed" | "pending">("in_progress");
 
-  const slides = Array.from({ length: 12 }, (_, i) => `/pitch_deck/slide_${i + 1}.png`);
   const slides = Array.from({ length: 12 }, (_, i) => `/pitch_deck/slide_${i + 1}.webp`);
 
   const handleCopyPrompt = () => {

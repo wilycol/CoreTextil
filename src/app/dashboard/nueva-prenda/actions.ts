@@ -11,8 +11,9 @@ type Result = { ok: true } | { ok: false; error: string };
 
 // ---------- Análisis de Visión con IA (Gemini con Cuotas) ----------
 export async function analyzeGarmentWithAI(input: {
-  imageBase64: string;
-  mimeType: string;
+  imageBase64?: string;
+  mimeType?: string;
+  photos?: { imageBase64: string; mimeType: string; label?: string }[];
   referenceCode: string;
   baseRateCop: number;
   hintName?: string;
@@ -31,6 +32,7 @@ export async function analyzeGarmentWithAI(input: {
   const res = await runExplodeGarment({
     imageBase64: input.imageBase64,
     mimeType: input.mimeType,
+    photos: input.photos,
     referenceCode: input.referenceCode,
     baseRateCop: input.baseRateCop,
     hintName: input.hintName,

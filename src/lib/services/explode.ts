@@ -1,30 +1,45 @@
 // Servicio compartido de "ADN de prenda" (lo usan la server action
 // nueva-prenda y el endpoint API /api/v1/ai/explode-garment).
 
-import { generateDNAFromImage, type VisionResult } from "@/lib/vision";
+import { generateDNAFromImage, type VisionResult, type VisionPhotoInput } from "@/lib/vision";
 
 export type ExplodeResult =
   | { ok: true; dna: VisionResult }
   | { ok: false; error: string };
 
 export async function runExplodeGarment(input: {
-  imageBase64: string;
-  mimeType: string;
+  imageBase64?: string;
+  mimeType?: string;
+  photos?: VisionPhotoInput[];
   referenceCode: string;
   baseRateCop: number;
   hintName?: string;
 }): Promise<ExplodeResult> {
-  if (!input.imageBase64 || !input.mimeType.startsWith("image/")) {
-    return { ok: false, error: "Imagen inválida." };
+  const photosList: VisionPhotoInput[] =
+    input.photos && input.photos.length > 0
+      ? input.photos
+      : input.imageBase64 && input.mimeType
+      ? [{ imageBase64: input.imageBase64, mimeType: input.mimeType, label: "Vista Principal" }]
+      : [];
+
+  if (photosList.length === 0) {
+    return { ok: false, error: "No se proporcionó ninguna imagen válida." };
   }
-  if (input.imageBase64.length > 7_000_000) {
-    return { ok: false, error: "La imagen es demasiado grande incluso reducida." };
+
+  for (const p of photosList) {
+    if (!p.imageBase64 || !p.mimeType?.startsWith("image/")) {
+      return { ok: false, error: "Una o más imágenes tienen formato inválido." };
+    }
+    if (p.imageBase64.length > 7_000_000) {
+      return { ok: false, error: "Una o más imágenes superan el límite de tamaño permitido." };
+    }
   }
 
   try {
     const dna = await generateDNAFromImage({
-      imageBase64: input.imageBase64,
-      mimeType: input.mimeType,
+      photos: photosList,
+      imageBase64: photosList[0]?.imageBase64,
+      mimeType: photosList[0]?.mimeType,
       referenceCode: input.referenceCode,
       baseRateCop: input.baseRateCop,
       hintName: input.hintName,
