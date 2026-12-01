@@ -1,0 +1,1385 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatCop } from "@/lib/cop";
+import {
+  computeDaySummary,
+  getColombiaDateStr,
+  getColombiaTimeLabel,
+  type AppliedActionSummary,
+  type FieldChatMessage,
+  type FieldLot,
+  type FieldNotebookAction,
+  type FieldNotebookState,
+  type FieldOperation,
+  type LotLocationStatus,
+} from "@/lib/fieldChatTypes";
+
+const MACHINES = [
+  "Fileteadora",
+  "Plana",
+  "Collarín",
+  "Presilladora",
+  "Multi-máquina",
+] as const;
+
+const DEFAULT_STATE: FieldNotebookState = {
+  lots: [],
+  operations: [],
+  novelties: [],
+  messages: [],
+  primaryMachine: "Fileteadora",
+};
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function loadChatState(storageKey: string): FieldNotebookState {
+  if (typeof window === "undefined") return DEFAULT_STATE;
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return DEFAULT_STATE;
+    const parsed = JSON.parse(raw) as Partial<FieldNotebookState>;
+    return {
+      lots: Array.isArray(parsed.lots) ? parsed.lots : [],
+      operations: Array.isArray(parsed.operations) ? parsed.operations : [],
+      novelties: Array.isArray(parsed.novelties) ? parsed.novelties : [],
+      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+      primaryMachine:
+        typeof parsed.primaryMachine === "string" && parsed.primaryMachine
+          ? parsed.primaryMachine
+          : "Fileteadora",
+    };
+  } catch {
+    return DEFAULT_STATE;
+  }
+}
+
+function saveChatState(storageKey: string, state: FieldNotebookState) {
+  if (typeof window === "undefined") return;
+  const trimmed: FieldNotebookState = {
+    ...state,
+    messages: state.messages.slice(-120),
+    operations: state.operations.slice(0, 300),
+    lots: state.lots.slice(0, 80),
+    novelties: state.novelties.slice(0, 80),
+  };
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(trimmed));
+  } catch {
+    // Si localStorage se llena por fotos, conservar solo las últimas 6 fotos en mensajes
+    const lighter: FieldNotebookState = {
+      ...trimmed,
+      messages: trimmed.messages.map((m, idx, arr) =>
+        idx < arr.length - 6 ? { ...m, image: null } : m
+      ),
+    };
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(lighter));
+    } catch {}
+  }
+}
+
+function findMatchingLot(lots: FieldLot[], lotId?: string, lotName?: string): FieldLot | undefined {
+  if (lotId) {
+    const byId = lots.find((l) => l.id === lotId);
+    if (byId) return byId;
+  }
+  if (lotName) {
+    const needle = lotName.toLowerCase().trim();
+    const exact = lots.find((l) => l.name.toLowerCase().trim() === needle);
+    if (exact) return exact;
+    const partial = lots.find(
+      (l) =>
+        l.status !== "terminado" &&
+        (l.name.toLowerCase().includes(needle) || needle.includes(l.name.toLowerCase()))
+    );
+    if (partial) return partial;
+    return lots.find(
+      (l) => l.name.toLowerCase().includes(needle) || needle.includes(l.name.toLowerCase())
+    );
+  }
+  return lots.find((l) => l.status === "en_mi_mesa") || lots[0];
+}
+
+function applyActionsToState(
+  prev: FieldNotebookState,
+  actions: FieldNotebookAction[],
+  ctx: { todayDate: string; timeLabel: string; attachedPhoto: string | null }
+): { nextState: FieldNotebookState; summaries: AppliedActionSummary[] } {
+  const lots = [...prev.lots];
+  const operations = [...prev.operations];
+  const novelties = [...prev.novelties];
+  const summaries: AppliedActionSummary[] = [];
+
+  for (const act of actions) {
+    if (!act || typeof act !== "object") continue;
+
+    if (act.type === "OPEN_LOT") {
+      const name = String(act.name || "Corte sin nombre").trim();
+      const existing = findMatchingLot(lots, undefined, name);
+      if (existing && existing.status !== "terminado" && existing.createdDate === ctx.todayDate) {
+        // Actualizar lote existente del mismo día en lugar de duplicar
+        const idx = lots.findIndex((l) => l.id === existing.id);
+        const updated: FieldLot = {
+          ...existing,
+          size: act.size || existing.size,
+          color: act.color || existing.color,
+          fabric: act.fabric || existing.fabric,
+          quantity: typeof act.quantity === "number" && act.quantity > 0 ? act.quantity : existing.quantity,
+          quantityConfirmed:
+            typeof act.quantityConfirmed === "boolean" ? act.quantityConfirmed : existing.quantityConfirmed,
+          status: act.status || existing.status,
+          currentStation: act.currentStation || existing.currentStation,
+          photo: ctx.attachedPhoto || existing.photo,
+          updatedAt: new Date().toISOString(),
+        };
+        lots[idx] = updated;
+        summaries.push({
+          type: "UPDATE_LOT",
+          lotId: updated.id,
+          label: `📦 Lote actualizado: ${updated.name}`,
+          detail: `${updated.size} · ${updated.color} · ${updated.fabric} · ${
+            updated.quantity ? `${updated.quantity} uds${updated.quantityConfirmed ? " ✓" : " (por confirmar)"}` : "cantidad pendiente"
+          }`,
+        });
+      } else {
+        const newLot: FieldLot = {
+          id: makeId("lot"),
+          name,
+          garmentType: (act.garmentType || name.split(" ")[0] || "Prenda").trim(),
+          size: (act.size || "Por definir").trim(),
+          color: (act.color || "Por definir").trim(),
+          fabric: (act.fabric || "Por definir").trim(),
+          quantity: typeof act.quantity === "number" && act.quantity > 0 ? Math.round(act.quantity) : null,
+          quantityConfirmed: Boolean(act.quantityConfirmed && typeof act.quantity === "number" && act.quantity > 0),
+          status: act.status || "en_mi_mesa",
+          currentStation: (act.currentStation || prev.primaryMachine || "Fileteadora").trim(),
+          photo: ctx.attachedPhoto,
+          createdDate: ctx.todayDate,
+          updatedAt: new Date().toISOString(),
+          notes: act.notes,
+        };
+        lots.unshift(newLot);
+        summaries.push({
+          type: "OPEN_LOT",
+          lotId: newLot.id,
+          label: `📦 Nuevo bulto: ${newLot.name}`,
+          detail: `${newLot.size} · ${newLot.color} · ${newLot.fabric} · ${
+            newLot.quantity
+              ? `${newLot.quantity} uds${newLot.quantityConfirmed ? " ✓" : " (estimado)"}`
+              : "Cantidad por confirmar"
+          }`,
+        });
+      }
+      continue;
+    }
+
+    if (act.type === "UPDATE_LOT") {
+      const target = findMatchingLot(lots, act.lotId, act.lotName || act.name);
+      if (!target) continue;
+      const idx = lots.findIndex((l) => l.id === target.id);
+      const updated: FieldLot = {
+        ...target,
+        name: act.name?.trim() || target.name,
+        size: act.size?.trim() || target.size,
+        color: act.color?.trim() || target.color,
+        fabric: act.fabric?.trim() || target.fabric,
+        quantity: typeof act.quantity === "number" && act.quantity > 0 ? Math.round(act.quantity) : target.quantity,
+        quantityConfirmed:
+          typeof act.quantityConfirmed === "boolean" ? act.quantityConfirmed : target.quantityConfirmed,
+        status: act.status || target.status,
+        currentStation: act.currentStation?.trim() || target.currentStation,
+        photo: ctx.attachedPhoto || target.photo,
+        notes: act.notes || target.notes,
+        updatedAt: new Date().toISOString(),
+      };
+      lots[idx] = updated;
+      const statusText =
+        updated.status === "en_otra_maquina"
+          ? `⏳ Pasó a: ${updated.currentStation}`
+          : updated.status === "terminado"
+            ? "✅ Bulto terminado"
+            : `🧵 En tu mesa (${updated.currentStation})`;
+      summaries.push({
+        type: "UPDATE_LOT",
+        lotId: updated.id,
+        label: `🔄 ${updated.name}`,
+        detail: `${statusText}${
+          updated.quantity ? ` · ${updated.quantity} uds${updated.quantityConfirmed ? " ✓" : ""}` : ""
+        }`,
+      });
+      continue;
+    }
+
+    if (act.type === "LOG_OPERATION") {
+      const units = Math.round(Number(act.units) || 0);
+      if (units <= 0) continue;
+
+      let lot = findMatchingLot(lots, act.lotId, act.lotName);
+      if (!lot) {
+        lot = {
+          id: makeId("lot"),
+          name: (act.lotName || "Corte en proceso").trim(),
+          garmentType: (act.lotName || "Prenda").split(" ")[0],
+          size: "Por definir",
+          color: "Por definir",
+          fabric: "Por definir",
+          quantity: units,
+          quantityConfirmed: true,
+          status: "en_mi_mesa",
+          currentStation: act.machine || prev.primaryMachine,
+          photo: ctx.attachedPhoto,
+          createdDate: ctx.todayDate,
+          updatedAt: new Date().toISOString(),
+        };
+        lots.unshift(lot);
+      }
+
+      const rateCop = typeof act.rateCop === "number" && act.rateCop > 0 ? Math.round(act.rateCop) : null;
+      const totalCop = rateCop !== null ? Math.round(rateCop * units) : 0;
+
+      const newOp: FieldOperation = {
+        id: makeId("op"),
+        lotId: lot.id,
+        lotName: lot.name,
+        processName: (act.processName || "Proceso de costura").trim(),
+        machine: (act.machine || prev.primaryMachine || "Fileteadora").trim(),
+        units,
+        rateCop,
+        totalCop,
+        date: ctx.todayDate,
+        timeLabel: ctx.timeLabel,
+        photo: ctx.attachedPhoto,
+        note: act.note,
+      };
+      operations.unshift(newOp);
+
+      const warning =
+        lot.quantityConfirmed && lot.quantity && units > lot.quantity
+          ? `Supera la cantidad confirmada del bulto (${lot.quantity} uds)`
+          : undefined;
+
+      summaries.push({
+        type: "LOG_OPERATION",
+        operationId: newOp.id,
+        lotId: lot.id,
+        label: `🧵 ${newOp.processName} (${newOp.machine})`,
+        detail: `${lot.name} · ${units} uds · ${
+          rateCop !== null ? `${formatCop(rateCop)}/ud = ${formatCop(totalCop)}` : "Tarifa pendiente ⏳"
+        }`,
+        amountCop: rateCop !== null ? totalCop : null,
+        warning,
+      });
+      continue;
+    }
+
+    if (act.type === "UPDATE_OPERATION_RATE") {
+      const rateCop = Math.round(Number(act.rateCop) || 0);
+      if (rateCop <= 0) continue;
+
+      let targetOp = act.operationId ? operations.find((o) => o.id === act.operationId) : undefined;
+      if (!targetOp) {
+        const procNeedle = (act.processName || "").toLowerCase().trim();
+        const lotNeedle = (act.lotName || "").toLowerCase().trim();
+        targetOp = operations.find((o) => {
+          const matchLot = !lotNeedle || o.lotName.toLowerCase().includes(lotNeedle);
+          const matchProc = !procNeedle || o.processName.toLowerCase().includes(procNeedle);
+          return matchLot && matchProc;
+        });
+      }
+      if (!targetOp) continue;
+
+      const idx = operations.findIndex((o) => o.id === targetOp!.id);
+      const totalCop = Math.round(rateCop * targetOp.units);
+      operations[idx] = { ...targetOp, rateCop, totalCop };
+      summaries.push({
+        type: "UPDATE_OPERATION_RATE",
+        operationId: targetOp.id,
+        label: `💵 Tarifa actualizada: ${targetOp.processName}`,
+        detail: `${targetOp.lotName} · ${targetOp.units} uds × ${formatCop(rateCop)} = ${formatCop(totalCop)}`,
+        amountCop: totalCop,
+      });
+      continue;
+    }
+
+    if (act.type === "UPDATE_OPERATION_UNITS") {
+      const units = Math.round(Number(act.units) || 0);
+      if (units <= 0) continue;
+
+      let targetOp = act.operationId ? operations.find((o) => o.id === act.operationId) : undefined;
+      if (!targetOp) {
+        const procNeedle = (act.processName || "").toLowerCase().trim();
+        const lotNeedle = (act.lotName || "").toLowerCase().trim();
+        targetOp = operations.find((o) => {
+          const matchLot = !lotNeedle || o.lotName.toLowerCase().includes(lotNeedle);
+          const matchProc = !procNeedle || o.processName.toLowerCase().includes(procNeedle);
+          return matchLot && matchProc;
+        });
+      }
+      if (!targetOp) continue;
+
+      const idx = operations.findIndex((o) => o.id === targetOp!.id);
+      const totalCop = targetOp.rateCop !== null ? Math.round(targetOp.rateCop * units) : 0;
+      operations[idx] = { ...targetOp, units, totalCop };
+      summaries.push({
+        type: "UPDATE_OPERATION_UNITS",
+        operationId: targetOp.id,
+        label: `✏️ Cantidad corregida: ${targetOp.processName}`,
+        detail: `${targetOp.lotName} · Ahora ${units} uds${
+          targetOp.rateCop !== null ? ` = ${formatCop(totalCop)}` : ""
+        }`,
+        amountCop: targetOp.rateCop !== null ? totalCop : null,
+      });
+      continue;
+    }
+
+    if (act.type === "LOG_NOVELTY") {
+      const lot = findMatchingLot(lots, act.lotId, act.lotName);
+      const nov = {
+        id: makeId("nov"),
+        lotId: lot?.id ?? null,
+        lotName: lot?.name || act.lotName || "Novedad de planta",
+        description: (act.description || "Novedad reportada").trim(),
+        affectedUnits: typeof act.affectedUnits === "number" ? Math.round(act.affectedUnits) : null,
+        date: ctx.todayDate,
+        timeLabel: ctx.timeLabel,
+        photo: ctx.attachedPhoto,
+      };
+      novelties.unshift(nov);
+      summaries.push({
+        type: "LOG_NOVELTY",
+        label: `🚨 Novedad registrada`,
+        detail: `${nov.lotName}: ${nov.description}${nov.affectedUnits ? ` (${nov.affectedUnits} uds)` : ""}`,
+      });
+    }
+  }
+
+  return {
+    nextState: { ...prev, lots, operations, novelties },
+    summaries,
+  };
+}
+
+function resizePhotoToBase64(file: File): Promise<{ dataUrl: string; base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("No se pudo leer la foto."));
+    reader.onloadend = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Formato de imagen no soportado."));
+      img.onload = () => {
+        const MAX = 640;
+        const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+        const base64 = dataUrl.split(",")[1] || "";
+        resolve({ dataUrl, base64, mimeType: "image/jpeg" });
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("No se pudo leer el audio."));
+    reader.onloadend = () => {
+      const res = String(reader.result || "");
+      resolve(res.includes(",") ? res.split(",")[1] : res);
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
+export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: string }) {
+  const storageKey = `coretextil_field_chat_${storageSuffix}`;
+  const [state, setState] = useState<FieldNotebookState>(() => loadChatState(storageKey));
+  const [inputText, setInputText] = useState("");
+  const [pendingPhoto, setPendingPhoto] = useState<{
+    dataUrl: string;
+    base64: string;
+    mimeType: string;
+  } | null>(null);
+  const [sending, setSending] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [selectedLotId, setSelectedLotId] = useState<string | null>(null);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [copiedReport, setCopiedReport] = useState(false);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<number | null>(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  const todayDate = getColombiaDateStr();
+  const summary = useMemo(() => computeDaySummary(state, todayDate), [state, todayDate]);
+  const selectedLot = useMemo(
+    () => state.lots.find((l) => l.id === selectedLotId) ?? null,
+    [state.lots, selectedLotId]
+  );
+
+  useEffect(() => {
+    saveChatState(storageKey, state);
+  }, [storageKey, state]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [state.messages.length, sending]);
+
+  function updateMachine(nextMachine: string) {
+    setState((prev) => ({ ...prev, primaryMachine: nextMachine }));
+  }
+
+  async function sendToAssistant(opts: {
+    text?: string;
+    audioBase64?: string;
+    audioMimeType?: string;
+    requestReport?: boolean;
+  }) {
+    const cleanText = (opts.text ?? inputText).trim();
+    const photoPayload = pendingPhoto;
+    if (!cleanText && !opts.audioBase64 && !photoPayload && !opts.requestReport) return;
+
+    setErrorBanner(null);
+    setSending(true);
+    setInputText("");
+    setPendingPhoto(null);
+
+    const nowDate = getColombiaDateStr();
+    const nowTime = getColombiaTimeLabel();
+
+    const userMsgId = makeId("msg_u");
+    const userMsg: FieldChatMessage = {
+      id: userMsgId,
+      role: "user",
+      text:
+        cleanText ||
+        (opts.audioBase64
+          ? "🎙️ Nota de voz enviada..."
+          : opts.requestReport
+            ? "📊 Dame el reporte del día"
+            : "📷 Foto del bulto"),
+      image: photoPayload?.dataUrl ?? null,
+      hasAudio: Boolean(opts.audioBase64),
+      timeLabel: nowTime,
+      date: nowDate,
+    };
+
+    const historySnapshot = [...state.messages, userMsg];
+    setState((prev) => ({ ...prev, messages: [...prev.messages, userMsg] }));
+
+    try {
+      const res = await fetch("/api/v1/ai/field-notebook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: cleanText,
+          audioBase64: opts.audioBase64 || undefined,
+          audioMimeType: opts.audioMimeType || undefined,
+          imageBase64: photoPayload?.base64 || undefined,
+          imageMimeType: photoPayload?.mimeType || undefined,
+          operatorMachine: state.primaryMachine,
+          todayDate: nowDate,
+          lots: state.lots,
+          operations: state.operations,
+          novelties: state.novelties,
+          history: historySnapshot.slice(-14),
+          requestReport: Boolean(opts.requestReport),
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.error || `Error del servidor (${res.status})`);
+      }
+
+      const data = json.data as {
+        transcript?: string | null;
+        reply: string;
+        actions: FieldNotebookAction[];
+        missingDataHints?: string[];
+      };
+
+      setState((prev) => {
+        // Actualizar el mensaje del usuario con la transcripción real de su nota de voz
+        const messagesWithTranscript = prev.messages.map((m) =>
+          m.id === userMsgId && data.transcript
+            ? { ...m, transcript: data.transcript, text: data.transcript }
+            : m
+        );
+
+        const { nextState, summaries } = applyActionsToState(
+          { ...prev, messages: messagesWithTranscript },
+          data.actions || [],
+          {
+            todayDate: nowDate,
+            timeLabel: getColombiaTimeLabel(),
+            attachedPhoto: photoPayload?.dataUrl ?? null,
+          }
+        );
+
+        const aiMsg: FieldChatMessage = {
+          id: makeId("msg_a"),
+          role: "assistant",
+          text: data.reply,
+          timeLabel: getColombiaTimeLabel(),
+          date: nowDate,
+          appliedActions: summaries,
+          missingDataHints: data.missingDataHints || [],
+        };
+
+        return {
+          ...nextState,
+          messages: [...nextState.messages, aiMsg],
+        };
+      });
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "No se pudo conectar con la IA.";
+      setErrorBanner(errMsg);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function toggleVoiceRecording() {
+    if (recording) {
+      mediaRecorderRef.current?.stop();
+      setRecording(false);
+      if (recTimerRef.current) {
+        window.clearInterval(recTimerRef.current);
+        recTimerRef.current = null;
+      }
+      return;
+    }
+
+    setErrorBanner(null);
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setErrorBanner("Tu navegador no soporta grabación de audio. Puedes dictar con el teclado o escribir.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime =
+        typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm")
+            ? "audio/webm"
+            : typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/mp4")
+              ? "audio/mp4"
+              : "";
+
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const mime = recorder.mimeType || preferredMime || "audio/webm";
+        const blob = new Blob(audioChunksRef.current, { type: mime });
+        if (blob.size < 400) {
+          setErrorBanner("La nota de voz fue muy corta. Intenta hablar al menos 1 segundo.");
+          return;
+        }
+        try {
+          const b64 = await blobToBase64(blob);
+          await sendToAssistant({ audioBase64: b64, audioMimeType: mime });
+        } catch (e: unknown) {
+          setErrorBanner(e instanceof Error ? e.message : "Error enviando nota de voz.");
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecSeconds(0);
+      recTimerRef.current = window.setInterval(() => {
+        setRecSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      setErrorBanner("Permiso de micrófono denegado. Activa el micrófono en tu navegador para usar notas de voz.");
+    }
+  }
+
+  async function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const resized = await resizePhotoToBase64(file);
+      setPendingPhoto(resized);
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : "No se pudo cargar la foto.");
+    }
+  }
+
+  function updateOperationInline(opId: string, patch: { units?: number; rateCop?: number | null }) {
+    setState((prev) => ({
+      ...prev,
+      operations: prev.operations.map((o) => {
+        if (o.id !== opId) return o;
+        const nextUnits = typeof patch.units === "number" && patch.units > 0 ? Math.round(patch.units) : o.units;
+        const nextRate = patch.rateCop !== undefined ? patch.rateCop : o.rateCop;
+        return {
+          ...o,
+          units: nextUnits,
+          rateCop: nextRate,
+          totalCop: nextRate !== null && nextRate > 0 ? Math.round(nextRate * nextUnits) : 0,
+        };
+      }),
+    }));
+  }
+
+  function deleteOperation(opId: string) {
+    if (!confirm("¿Eliminar este registro de operación?")) return;
+    setState((prev) => ({
+      ...prev,
+      operations: prev.operations.filter((o) => o.id !== opId),
+    }));
+  }
+
+  function updateLotStatus(lotId: string, status: LotLocationStatus, station?: string) {
+    setState((prev) => ({
+      ...prev,
+      lots: prev.lots.map((l) =>
+        l.id === lotId
+          ? {
+              ...l,
+              status,
+              currentStation: station || l.currentStation,
+              updatedAt: new Date().toISOString(),
+            }
+          : l
+      ),
+    }));
+  }
+
+  function buildWhatsAppReportText(): string {
+    const lines: string[] = [
+      `🧵 *REPORTE DE CAMPO — CORETEXTIL IA*`,
+      `📅 Fecha: ${todayDate} · Máquina: ${state.primaryMachine}`,
+      `💰 *TOTAL DEL DÍA:* ${formatCop(summary.totalEarnedCop)}`,
+      `🔢 *Procesos registrados:* ${summary.dayOps.length} (${summary.totalProcessUnits} uds en procesos)`,
+      "",
+    ];
+
+    if (summary.groupedByLot.length === 0) {
+      lines.push("Sin operaciones registradas hoy.");
+    } else {
+      lines.push("📦 *DESGLOSE POR BULTO:*");
+      summary.groupedByLot.forEach((group, idx) => {
+        const meta = group.lot
+          ? ` (${group.lot.size} · ${group.lot.color} · ${group.lot.fabric}${
+              group.lot.quantity ? ` · ${group.lot.quantity} uds` : ""
+            })`
+          : "";
+        lines.push(`\n${idx + 1}. *${group.lotName}*${meta}`);
+        group.ops.forEach((op) => {
+          const rateTxt =
+            op.rateCop !== null && op.rateCop > 0
+              ? `${formatCop(op.rateCop)} = ${formatCop(op.totalCop)}`
+              : "TARIFA PENDIENTE";
+          lines.push(`   • ${op.processName} (${op.machine}): ${op.units} uds × ${rateTxt}`);
+        });
+        lines.push(`   Subtotal: ${formatCop(group.subtotalCop)}`);
+      });
+    }
+
+    if (summary.pendingRateOps.length > 0) {
+      lines.push(
+        `\n⚠️ *Pendiente definir tarifa en ${summary.pendingRateOps.length} proceso(s).*`
+      );
+    }
+
+    if (summary.dayNovelties.length > 0) {
+      lines.push("\n🚨 *NOVEDADES:*");
+      summary.dayNovelties.forEach((n) => {
+        lines.push(
+          `• ${n.lotName}: ${n.description}${n.affectedUnits ? ` (${n.affectedUnits} uds)` : ""}`
+        );
+      });
+    }
+
+    lines.push("\n--- Generado con Cuaderno de Campo IA · CoreTextil (https://coretextil.vercel.app)");
+    return lines.join("\n");
+  }
+
+  function resetChatToday() {
+    if (!confirm("¿Limpiar la conversación del chat? (Tus bultos y operaciones registradas se conservan intactas)")) {
+      return;
+    }
+    setState((prev) => ({ ...prev, messages: [] }));
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* 1. BARRA SUPERIOR VIVA: DINERO HOY + MÁQUINA + BOTÓN REPORTE */}
+      <div className="rounded-2xl border border-cyan-500/30 bg-gradient-to-br from-slate-900 via-slate-950 to-cyan-950/40 p-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <h2 className="text-lg font-extrabold text-slate-100">
+                🤖 Cuaderno de Campo IA
+              </h2>
+              <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-cyan-300">
+                Alfa · Voz + Foto
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Háblame mientras coses: anoto tus bultos, pases al planero, tarifas y armo tu reporte.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={state.primaryMachine}
+              onChange={(e) => updateMachine(e.target.value)}
+              aria-label="Mi máquina principal"
+              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-cyan-300 focus:border-cyan-500 focus:outline-none"
+            >
+              {MACHINES.map((m) => (
+                <option key={m} value={m}>
+                  ⚙️ {m}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setShowReportModal(true)}
+              className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-md transition hover:bg-emerald-500"
+            >
+              📊 Reporte ({summary.dayOps.length})
+            </button>
+          </div>
+        </div>
+
+        {/* Métricas exactas del día (hora Colombia) */}
+        <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              Ganado hoy ({todayDate.slice(5)})
+            </p>
+            <p className="text-xl font-black text-emerald-400 sm:text-2xl">
+              {formatCop(summary.totalEarnedCop)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              Operaciones hoy
+            </p>
+            <p className="text-xl font-black text-cyan-300 sm:text-2xl">
+              {summary.dayOps.length}{" "}
+              <span className="text-xs font-normal text-slate-400">({summary.totalProcessUnits} uds)</span>
+            </p>
+          </div>
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              Por completar
+            </p>
+            <p
+              className={`text-sm font-extrabold sm:text-base mt-1 ${
+                summary.pendingRateOps.length > 0 || summary.unconfirmedLots.length > 0
+                  ? "text-amber-300"
+                  : "text-emerald-300"
+              }`}
+            >
+              {summary.pendingRateOps.length > 0
+                ? `⏳ ${summary.pendingRateOps.length} tarifa(s)`
+                : summary.unconfirmedLots.length > 0
+                  ? `🔢 ${summary.unconfirmedLots.length} cant.`
+                  : "✅ Al día"}
+            </p>
+          </div>
+        </div>
+
+        {/* Pastillas de Bultos Activos (toca para inspeccionar / cambiar estado) */}
+        {state.lots.length > 0 && (
+          <div className="mt-3">
+            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              📦 Mis bultos en seguimiento (toca uno para ver detalle):
+            </p>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {state.lots.slice(0, 12).map((lot) => {
+                const badgeCls =
+                  lot.status === "terminado"
+                    ? "border-emerald-500/40 bg-emerald-950/40 text-emerald-200"
+                    : lot.status === "en_otra_maquina"
+                      ? "border-amber-500/50 bg-amber-950/40 text-amber-200"
+                      : "border-cyan-500/50 bg-cyan-950/50 text-cyan-100";
+                const dot =
+                  lot.status === "terminado" ? "✅" : lot.status === "en_otra_maquina" ? "⏳" : "🧵";
+                return (
+                  <button
+                    key={lot.id}
+                    type="button"
+                    onClick={() => setSelectedLotId(lot.id)}
+                    className={`shrink-0 rounded-xl border px-3 py-1.5 text-left text-xs transition hover:brightness-110 ${badgeCls}`}
+                  >
+                    <p className="font-bold">
+                      {dot} {lot.name}
+                    </p>
+                    <p className="text-[10px] opacity-80">
+                      {lot.quantity ? `${lot.quantity} uds${lot.quantityConfirmed ? " ✓" : "?"}` : "Cant. ?"} ·{" "}
+                      {lot.currentStation}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2. FLUJO DE CHAT CONVERSACIONAL */}
+      <div className="flex flex-col rounded-2xl border border-slate-800 bg-slate-950/90 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/70 px-4 py-2.5 text-xs">
+          <span className="font-semibold text-slate-300">
+            💬 Memoria contextual activa · {state.primaryMachine}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => sendToAssistant({ requestReport: true })}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+            >
+              🧾 Revisar faltantes y cerrar día
+            </button>
+            {state.messages.length > 0 && (
+              <button
+                type="button"
+                onClick={resetChatToday}
+                className="text-[11px] text-slate-500 hover:text-slate-300"
+                title="Limpiar historial visual del chat"
+              >
+                Limpiar chat
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Mensajes */}
+        <div className="h-[420px] space-y-3 overflow-y-auto p-4 sm:h-[470px]">
+          {state.messages.length === 0 && (
+            <div className="space-y-3 rounded-2xl border border-cyan-500/20 bg-slate-900/60 p-4 text-xs text-slate-300">
+              <p className="font-bold text-cyan-300">
+                👋 ¡Hola! Soy tu Cuaderno de Campo IA en {state.primaryMachine}.
+              </p>
+              <p className="leading-relaxed text-slate-400">
+                No tienes que llenar formularios. Toca el micrófono 🎙️ o escríbeme normal como por WhatsApp:
+              </p>
+              <ul className="space-y-1 text-[11.5px] text-slate-300">
+                <li>• <em>«Me llegó un bulto de pantalón Antonella, talla única, marrón, tela crepé»</em></li>
+                <li>• <em>«Ya cerré tiros en filete, salieron 24 exactos y se los pasé al planero»</em></li>
+                <li>• <em>«Volvió el Antonella, cerré costados a los 24 a 350 pesos»</em></li>
+              </ul>
+            </div>
+          )}
+
+          {state.messages.map((msg) => {
+            const isUser = msg.role === "user";
+            return (
+              <div key={msg.id} className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+                <div
+                  className={`max-w-[88%] space-y-2 rounded-2xl px-3.5 py-2.5 text-sm shadow-md sm:max-w-[78%] ${
+                    isUser
+                      ? "rounded-br-sm bg-cyan-600 text-white"
+                      : "rounded-bl-sm border border-slate-800 bg-slate-900 text-slate-100"
+                  }`}
+                >
+                  {msg.image && (
+                    <img
+                      src={msg.image}
+                      alt="Foto del bulto"
+                      className="max-h-48 w-auto rounded-xl border border-white/15 object-cover"
+                    />
+                  )}
+                  {msg.hasAudio && (
+                    <span className="inline-block rounded-md bg-black/25 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
+                      🎙️ Nota de voz transcrita
+                    </span>
+                  )}
+                  <p className="whitespace-pre-wrap leading-relaxed text-[13px]">{msg.text}</p>
+
+                  {/* Tarjetas estructuradas confirmadas por código exacto */}
+                  {!isUser && msg.appliedActions && msg.appliedActions.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {msg.appliedActions.map((act, idx) => (
+                        <div
+                          key={`${msg.id}_act_${idx}`}
+                          className="rounded-xl border border-emerald-500/30 bg-emerald-950/40 px-3 py-2 text-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-bold text-emerald-300">{act.label}</p>
+                              <p className="text-[11px] text-slate-300">{act.detail}</p>
+                              {act.warning && (
+                                <p className="mt-0.5 text-[11px] font-semibold text-amber-300">
+                                  ⚠️ {act.warning}
+                                </p>
+                              )}
+                            </div>
+                            {act.operationId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const op = state.operations.find((o) => o.id === act.operationId);
+                                  if (!op) return;
+                                  const rateInput = prompt(
+                                    `Tarifa por pieza (COP) para «${op.processName}» (${op.units} uds):`,
+                                    op.rateCop ? String(op.rateCop) : ""
+                                  );
+                                  if (rateInput !== null && rateInput.trim() !== "") {
+                                    const parsed = parseInt(rateInput.replace(/[^0-9]/g, ""), 10);
+                                    if (parsed > 0) updateOperationInline(op.id, { rateCop: parsed });
+                                  }
+                                }}
+                                className="shrink-0 rounded-lg border border-cyan-500/40 bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-950"
+                                title="Editar tarifa rápidamente"
+                              >
+                                ✏️ Tarifa
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {!isUser && msg.missingDataHints && msg.missingDataHints.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {msg.missingDataHints.map((hint, i) => (
+                        <span
+                          key={i}
+                          className="rounded-md border border-amber-500/30 bg-amber-950/40 px-2 py-0.5 text-[10px] font-medium text-amber-200"
+                        >
+                          ⏳ {hint}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className={`text-right text-[10px] ${isUser ? "text-cyan-100/80" : "text-slate-500"}`}>
+                    {msg.timeLabel}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+
+          {sending && (
+            <div className="flex justify-start">
+              <div className="rounded-2xl rounded-bl-sm border border-slate-800 bg-slate-900 px-4 py-2.5 text-xs text-cyan-300 animate-pulse">
+                🤖 Escuchando y anotando en tu cuaderno...
+              </div>
+            </div>
+          )}
+          <div ref={chatEndRef} />
+        </div>
+
+        {/* Atajos rápidos de 1 toque */}
+        <div className="flex gap-1.5 overflow-x-auto border-t border-slate-800/70 bg-slate-900/50 px-3 py-2">
+          {[
+            { label: "📦 Llegó bulto", fill: "Me acaba de llegar un bulto de " },
+            { label: "🧵 Terminé proceso", fill: "Ya terminé el proceso de " },
+            { label: "➡️ Al planero", fill: "Se lo pasé al planero el bulto " },
+            { label: "↩️ Volvió bulto", fill: "Ya volvió del planero el bulto " },
+          ].map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              onClick={() => setInputText(chip.fill)}
+              className="shrink-0 rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] font-semibold text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200"
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+
+        {errorBanner && (
+          <div className="border-t border-red-500/30 bg-red-950/50 px-4 py-2 text-xs text-red-200">
+            ⚠️ {errorBanner}
+          </div>
+        )}
+
+        {/* Vista previa de foto adjunta antes de enviar */}
+        {pendingPhoto && (
+          <div className="flex items-center gap-3 border-t border-slate-800 bg-slate-900/80 px-4 py-2">
+            <img
+              src={pendingPhoto.dataUrl}
+              alt="Foto lista"
+              className="h-12 w-12 rounded-lg border border-cyan-500/40 object-cover"
+            />
+            <div className="flex-1 text-xs text-slate-300">
+              <p className="font-bold text-cyan-300">Foto lista para analizar</p>
+              <p className="text-[11px] text-slate-400">
+                Envíala sola, con texto o con una nota de voz.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingPhoto(null)}
+              className="rounded-lg border border-red-500/40 px-2 py-1 text-xs font-bold text-red-300 hover:bg-red-950"
+            >
+              Quitar
+            </button>
+          </div>
+        )}
+
+        {/* 3. BARRA INFERIOR TÁCTIL (CÁMARA + TEXTO + MICRÓFONO GIGANTE) */}
+        <div className="flex items-center gap-2 border-t border-slate-800 bg-slate-900 p-3">
+          <label
+            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-lg text-slate-300 transition hover:border-cyan-500 hover:text-cyan-300"
+            title="Tomar o adjuntar foto del bulto o prenda"
+          >
+            📷
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handlePhotoPick}
+              className="hidden"
+            />
+          </label>
+
+          <input
+            type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void sendToAssistant({});
+              }
+            }}
+            disabled={sending || recording}
+            placeholder={
+              recording
+                ? `🎙️ Grabando nota de voz (${recSeconds}s)... toca detener`
+                : "Escribe o usa el micrófono 🎙️..."
+            }
+            className="h-11 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-60"
+          />
+
+          {inputText.trim() || pendingPhoto ? (
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => void sendToAssistant({})}
+              className="flex h-11 shrink-0 items-center justify-center rounded-xl bg-cyan-600 px-4 text-sm font-extrabold text-white shadow-lg transition hover:bg-cyan-500 disabled:opacity-50"
+            >
+              Enviar ➤
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => void toggleVoiceRecording()}
+              className={`flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-extrabold text-white shadow-lg transition active:scale-95 disabled:opacity-50 ${
+                recording
+                  ? "bg-red-600 animate-pulse hover:bg-red-500"
+                  : "bg-emerald-600 hover:bg-emerald-500"
+              }`}
+              title={recording ? "Toca para detener y enviar nota de voz" : "Toca para grabar nota de voz"}
+            >
+              <span>{recording ? `⏹️ ${recSeconds}s` : "🎙️ Voz"}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 4. MODAL DETALLE DE BULTO SELECCIONADO */}
+      {selectedLot && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="max-h-[85vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-100">📦 {selectedLot.name}</h3>
+                <p className="text-xs text-slate-400">
+                  Talla: <strong className="text-slate-200">{selectedLot.size}</strong> · Color:{" "}
+                  <strong className="text-slate-200">{selectedLot.color}</strong> · Tela:{" "}
+                  <strong className="text-slate-200">{selectedLot.fabric}</strong>
+                </p>
+                <p className="mt-1 text-xs text-cyan-300">
+                  Cantidad:{" "}
+                  <strong>
+                    {selectedLot.quantity
+                      ? `${selectedLot.quantity} uds (${selectedLot.quantityConfirmed ? "confirmada" : "estimada"})`
+                      : "Pendiente por contar"}
+                  </strong>{" "}
+                  · Estación actual: <strong>{selectedLot.currentStation}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedLotId(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            {selectedLot.photo && (
+              <img
+                src={selectedLot.photo}
+                alt={selectedLot.name}
+                className="max-h-44 w-full rounded-xl border border-slate-800 object-cover"
+              />
+            )}
+
+            {/* Cambio rápido de ubicación del bulto */}
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => updateLotStatus(selectedLot.id, "en_mi_mesa", state.primaryMachine)}
+                className={`rounded-xl border py-2 text-xs font-bold transition ${
+                  selectedLot.status === "en_mi_mesa"
+                    ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                    : "border-slate-700 bg-slate-950 text-slate-400 hover:text-white"
+                }`}
+              >
+                🧵 En mi mesa
+              </button>
+              <button
+                type="button"
+                onClick={() => updateLotStatus(selectedLot.id, "en_otra_maquina", "Mesa del planero")}
+                className={`rounded-xl border py-2 text-xs font-bold transition ${
+                  selectedLot.status === "en_otra_maquina"
+                    ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                    : "border-slate-700 bg-slate-950 text-slate-400 hover:text-white"
+                }`}
+              >
+                ⏳ En planero
+              </button>
+              <button
+                type="button"
+                onClick={() => updateLotStatus(selectedLot.id, "terminado", "Entregado")}
+                className={`rounded-xl border py-2 text-xs font-bold transition ${
+                  selectedLot.status === "terminado"
+                    ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                    : "border-slate-700 bg-slate-950 text-slate-400 hover:text-white"
+                }`}
+              >
+                ✅ Terminado
+              </button>
+            </div>
+
+            {/* Operaciones registradas en este bulto */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-400">
+                Procesos registrados en este bulto
+              </h4>
+              {state.operations.filter((o) => o.lotId === selectedLot.id).length === 0 ? (
+                <p className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-500">
+                  Aún no has registrado procesos en este bulto. Avísame en el chat cuando termines el primero.
+                </p>
+              ) : (
+                state.operations
+                  .filter((o) => o.lotId === selectedLot.id)
+                  .map((op) => (
+                    <div
+                      key={op.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-slate-100">
+                          {op.processName} <span className="text-cyan-400">({op.machine})</span>
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {op.date} · {op.timeLabel} · {op.units} uds ×{" "}
+                          {op.rateCop ? formatCop(op.rateCop) : "Tarifa pendiente"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`font-extrabold ${
+                            op.rateCop ? "text-emerald-400" : "text-amber-300"
+                          }`}
+                        >
+                          {op.rateCop ? formatCop(op.totalCop) : "⏳"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const val = prompt("Tarifa por pieza (COP):", op.rateCop ? String(op.rateCop) : "");
+                            if (val !== null && val.trim() !== "") {
+                              const parsed = parseInt(val.replace(/[^0-9]/g, ""), 10);
+                              if (parsed > 0) updateOperationInline(op.id, { rateCop: parsed });
+                            }
+                          }}
+                          className="rounded-lg border border-cyan-500/40 px-2 py-0.5 text-[10px] font-bold text-cyan-300"
+                        >
+                          ✏️
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteOperation(op.id)}
+                          className="rounded-lg border border-red-500/40 px-2 py-0.5 text-[10px] font-bold text-red-300"
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. MODAL REPORTE DEL DÍA Y CUENTA DE COBRO WHATSAPP */}
+      {showReportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="max-h-[88vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-emerald-500/40 bg-slate-900 p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-100">
+                  📊 Reporte del Día ({todayDate})
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Cálculo exacto en pesos colombianos · Máquina: {state.primaryMachine}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReportModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4">
+              <div>
+                <p className="text-xs text-emerald-200/80">Total del día</p>
+                <p className="text-2xl font-black text-emerald-400">{formatCop(summary.totalEarnedCop)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-cyan-200/80">Procesos / Unidades</p>
+                <p className="text-2xl font-black text-cyan-300">
+                  {summary.dayOps.length}{" "}
+                  <span className="text-xs font-normal text-slate-300">({summary.totalProcessUnits} uds)</span>
+                </p>
+              </div>
+            </div>
+
+            {summary.pendingRateOps.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs">
+                <p className="font-bold text-amber-300">
+                  ⚠️ Faltan {summary.pendingRateOps.length} tarifa(s) para completar tu cuenta:
+                </p>
+                {summary.pendingRateOps.map((op) => (
+                  <div key={op.id} className="flex items-center justify-between gap-2">
+                    <span className="text-amber-100">
+                      • {op.lotName} — {op.processName} ({op.units} uds)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = prompt(`¿Cuánto pagan por «${op.processName}» (${op.lotName})?`, "");
+                        if (val !== null && val.trim() !== "") {
+                          const parsed = parseInt(val.replace(/[^0-9]/g, ""), 10);
+                          if (parsed > 0) updateOperationInline(op.id, { rateCop: parsed });
+                        }
+                      }}
+                      className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-black text-slate-950 hover:bg-amber-400"
+                    >
+                      Poner tarifa
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {summary.groupedByLot.length === 0 ? (
+                <p className="py-4 text-center text-xs text-slate-500">
+                  Aún no hay operaciones registradas hoy. Cuéntame en el chat qué estás cosiendo.
+                </p>
+              ) : (
+                summary.groupedByLot.map((group) => (
+                  <div
+                    key={group.lotId}
+                    className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="font-bold text-cyan-300">📦 {group.lotName}</p>
+                      <span className="font-extrabold text-emerald-400">
+                        {formatCop(group.subtotalCop)}
+                      </span>
+                    </div>
+                    {group.lot && (
+                      <p className="text-[11px] text-slate-500">
+                        {group.lot.size} · {group.lot.color} · {group.lot.fabric}
+                        {group.lot.quantity ? ` · ${group.lot.quantity} uds` : ""}
+                      </p>
+                    )}
+                    {group.ops.map((op) => (
+                      <div key={op.id} className="flex items-center justify-between text-[11.5px] text-slate-300">
+                        <span>
+                          • {op.processName} ({op.machine}) × {op.units}
+                        </span>
+                        <span className={op.rateCop ? "text-emerald-300 font-semibold" : "text-amber-300"}>
+                          {op.rateCop ? `${formatCop(op.rateCop)} = ${formatCop(op.totalCop)}` : "Pendiente"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 pt-2">
+              <a
+                href={`https://api.whatsapp.com/send?text=${encodeURIComponent(buildWhatsAppReportText())}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full rounded-xl bg-emerald-600 py-3 text-center text-xs font-black text-white shadow-lg hover:bg-emerald-500"
+              >
+                📲 Enviar Reporte / Cuenta por WhatsApp
+              </a>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(buildWhatsAppReportText());
+                    setCopiedReport(true);
+                    setTimeout(() => setCopiedReport(false), 2000);
+                  }}
+                  className="rounded-xl border border-slate-700 bg-slate-950 py-2 text-xs font-bold text-slate-200 hover:border-cyan-500"
+                >
+                  {copiedReport ? "✅ ¡Copiado!" : "📋 Copiar reporte"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReportModal(false);
+                    void sendToAssistant({ requestReport: true });
+                  }}
+                  className="rounded-xl border border-cyan-500/40 bg-cyan-950/60 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-900"
+                >
+                  🤖 Revisar con la IA
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

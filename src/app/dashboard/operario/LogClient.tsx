@@ -5,6 +5,7 @@ import { formatCop } from "@/lib/cop";
 import { logProduction } from "./actions";
 import { requestChangeAction, decideChangeAction } from "./changeActions";
 import ManualLogbook from "./ManualLogbook";
+import FieldNotebookChat from "./FieldNotebookChat";
 import type { ManualLog } from "./ManualLogbook";
 
 export type LogRow = {
@@ -85,43 +86,86 @@ export default function LogClient({
   const preselect = data.bundles.find((b) => b.code === preselectedCode);
 
   // Si se llega desde un escaneo QR (?bundle=CODE), abre directamente Marcación.
-  // El dueño del taller ve además la pestaña de Solicitudes de su equipo.
+  // Por defecto abre el nuevo Cuaderno de Campo IA (Chat + Voz + Foto).
   const isOwner = data.role === "satellite_owner";
-  const [tab, setTab] = useState<"manual" | "marcacion" | "solicitudes">(
-    preselect ? "marcacion" : "manual"
+  const [tab, setTab] = useState<"chat" | "manual" | "marcacion" | "solicitudes">(
+    preselect ? "marcacion" : "chat"
   );
 
-  // Operario libre (sin órdenes ni taller): cuaderno manual a pantalla completa
+  // Operario libre (sin órdenes ni taller): Chat IA (Alfa) + Cuaderno Clásico
   if (data.orders.length === 0 && !data.isAffiliated) {
     return (
-      <ManualLogbook
-        storageKey={manualStorageKey}
-        variant="personal"
-        title="📖 Mi Cuaderno Digital V2 (Uso Personal)"
-        subtitle="Formulario global para cualquier prenda: franela, camiseta, pantalón, short… Puedes sumar y restar piezas. Es 100% tuyo."
-      />
+      <div className="space-y-5">
+        <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-1">
+          <button
+            type="button"
+            onClick={() => setTab("chat")}
+            className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${
+              tab === "chat"
+                ? "bg-emerald-600 text-white shadow-md shadow-emerald-950/50"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            🤖 Chat IA (Alfa)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("manual")}
+            className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${
+              tab === "manual"
+                ? "bg-cyan-600 text-white shadow-md shadow-cyan-950/50"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            📖 Cuaderno Clásico
+          </button>
+        </div>
+
+        {tab === "chat" && (
+          <FieldNotebookChat storageSuffix={manualKeySuffix ?? "libre"} />
+        )}
+        {tab === "manual" && (
+          <ManualLogbook
+            storageKey={manualStorageKey}
+            variant="personal"
+            title="📖 Mi Cuaderno Digital V2 (Uso Personal)"
+            subtitle="Formulario global para cualquier prenda: franela, camiseta, pantalón, short… Puedes sumar y restar piezas. Es 100% tuyo."
+          />
+        )}
+      </div>
     );
   }
 
-  // Vista con pestañas: Cuaderno Digital (manual) primero, Marcación de Atados segundo
+  // Vista con pestañas: Chat IA (Alfa) primero, Cuaderno Clásico, Marcación de Atados, Solicitudes
   return (
     <div className="space-y-6">
-      <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-1">
+      <div className="flex flex-wrap gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
+        <button
+          type="button"
+          onClick={() => setTab("chat")}
+          className={`flex-1 min-w-[130px] rounded-lg px-3 py-2.5 text-xs sm:text-sm font-bold transition ${
+            tab === "chat"
+              ? "bg-emerald-600 text-white shadow-md shadow-emerald-950/50"
+              : "text-slate-400 hover:text-white"
+          }`}
+        >
+          🤖 Chat IA (Alfa)
+        </button>
         <button
           type="button"
           onClick={() => setTab("manual")}
-          className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${
+          className={`flex-1 min-w-[130px] rounded-lg px-3 py-2.5 text-xs sm:text-sm font-bold transition ${
             tab === "manual"
               ? "bg-cyan-600 text-white shadow-md shadow-cyan-950/50"
               : "text-slate-400 hover:text-white"
           }`}
         >
-          📖 Cuaderno Digital
+          📖 Cuaderno Clásico
         </button>
         <button
           type="button"
           onClick={() => setTab("marcacion")}
-          className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${
+          className={`flex-1 min-w-[130px] rounded-lg px-3 py-2.5 text-xs sm:text-sm font-bold transition ${
             tab === "marcacion"
               ? "bg-cyan-600 text-white shadow-md shadow-cyan-950/50"
               : "text-slate-400 hover:text-white"
@@ -133,7 +177,7 @@ export default function LogClient({
           <button
             type="button"
             onClick={() => setTab("solicitudes")}
-            className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${
+            className={`flex-1 min-w-[130px] rounded-lg px-3 py-2.5 text-xs sm:text-sm font-bold transition ${
               tab === "solicitudes"
                 ? "bg-amber-600 text-white shadow-md shadow-amber-950/50"
                 : "text-slate-400 hover:text-white"
@@ -144,6 +188,9 @@ export default function LogClient({
         )}
       </div>
 
+      {tab === "chat" && (
+        <FieldNotebookChat storageSuffix={manualKeySuffix ?? "libre"} />
+      )}
       {tab === "manual" && (
         <ManualLogbook
           storageKey={manualStorageKey}
