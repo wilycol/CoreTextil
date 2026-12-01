@@ -1070,10 +1070,10 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
             disabled={sending || recording}
             placeholder={
               recording
-                ? `🎙️ Grabando nota de voz (${recSeconds}s)... toca detener`
-                : "Escribe o usa el micrófono 🎙️..."
+                ? `🎙️ Grabando (${recSeconds}s)...`
+                : "Escribe o usa 🎙️..."
             }
-            className="h-11 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-60"
+            className="h-11 min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-60"
           />
 
           {inputText.trim() || pendingPhoto ? (
@@ -1081,16 +1081,16 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
               type="button"
               disabled={sending}
               onClick={() => void sendToAssistant({})}
-              className="flex h-11 shrink-0 items-center justify-center rounded-xl bg-cyan-600 px-4 text-sm font-extrabold text-white shadow-lg transition hover:bg-cyan-500 disabled:opacity-50"
+              className="flex h-11 shrink-0 items-center justify-center rounded-xl bg-cyan-600 px-3.5 text-sm font-extrabold text-white shadow-lg transition hover:bg-cyan-500 disabled:opacity-50"
             >
-              Enviar ➤
+              ➤
             </button>
           ) : (
             <button
               type="button"
               disabled={sending}
               onClick={() => void toggleVoiceRecording()}
-              className={`flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-extrabold text-white shadow-lg transition active:scale-95 disabled:opacity-50 ${
+              className={`flex h-11 shrink-0 items-center justify-center gap-1 rounded-xl px-3.5 text-sm font-extrabold text-white shadow-lg transition active:scale-95 disabled:opacity-50 ${
                 recording
                   ? "bg-red-600 animate-pulse hover:bg-red-500"
                   : "bg-emerald-600 hover:bg-emerald-500"

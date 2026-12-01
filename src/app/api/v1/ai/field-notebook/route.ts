@@ -138,10 +138,14 @@ async function callGeminiMultimodal(
   apiKey: string,
   parts: Array<Record<string, unknown>>
 ): Promise<{ rawText: string; modelUsed: string }> {
-  const preferred = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-  const candidates = Array.from(
-    new Set([preferred, "gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"])
-  );
+  // Modelos Gemini 3.x verificados en vivo (gemini-2.5-flash fue descontinuado para cuentas nuevas)
+  const candidates = [
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-flash-latest",
+  ];
 
   let lastError = "No se pudo conectar con Gemini.";
 
