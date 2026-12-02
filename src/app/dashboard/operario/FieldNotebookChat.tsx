@@ -626,6 +626,10 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
           return;
         }
         const remote = json.data?.state as Partial<FieldNotebookState> | null;
+        const remoteUpdatedMs = json.data?.updatedAt ? Date.parse(String(json.data.updatedAt)) : 0;
+        const localUpdatedMs = Number(
+          (typeof window !== "undefined" && localStorage.getItem(`${storageKey}_updated_at`)) || "0"
+        );
         if (remote && Array.isArray(remote.messages)) {
           setState((local) => {
             const localCount = local.messages.length + local.operations.length + local.lots.length;
@@ -633,8 +637,14 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
               (remote.messages?.length ?? 0) +
               (remote.operations?.length ?? 0) +
               (remote.lots?.length ?? 0);
-            // Si la nube tiene más historial (ej. abrir en PC lo que se habló en el celular), hidratarlo
-            if (remoteCount > localCount) {
+            const remoteIsNewer = remoteCount > 0 && remoteUpdatedMs > localUpdatedMs;
+            // Hidratar desde la nube si la nube tiene cambios más recientes o más historial
+            if (remoteIsNewer || remoteCount > localCount) {
+              if (typeof window !== "undefined" && remoteUpdatedMs > 0) {
+                try {
+                  localStorage.setItem(`${storageKey}_updated_at`, String(remoteUpdatedMs));
+                } catch {}
+              }
               return {
                 lots: Array.isArray(remote.lots) ? remote.lots : local.lots,
                 operations: Array.isArray(remote.operations) ? remote.operations : local.operations,
@@ -685,6 +695,14 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
           setCloudStatus("local_only");
         } else if (json?.ok && json.data?.synced) {
           setCloudStatus("synced");
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem(
+                `${storageKey}_updated_at`,
+                String(Date.parse(String(json.data?.savedAt || "")) || Date.now())
+              );
+            } catch {}
+          }
         }
       } catch {
         // Silencioso: localStorage mantiene el respaldo inmediato
