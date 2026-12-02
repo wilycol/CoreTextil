@@ -414,6 +414,10 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
   const [selectedLotId, setSelectedLotId] = useState<string | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
   const [copiedReport, setCopiedReport] = useState(false);
+  const [copiedHistory, setCopiedHistory] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<"idle" | "synced" | "local_only">("idle");
+  const cloudHydratedRef = useRef(false);
+  const syncTimeoutRef = useRef<number | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -427,9 +431,123 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
     [state.lots, selectedLotId]
   );
 
+  // Sincronización inicial con la nube (sin sobrescribir conversaciones más recientes del celular)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/v1/ai/field-notebook/sync", { method: "GET" });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (cancelled || !json?.ok) return;
+        if (json.data?.pendingMigration) {
+          setCloudStatus("local_only");
+          cloudHydratedRef.current = true;
+          return;
+        }
+        const remote = json.data?.state as Partial<FieldNotebookState> | null;
+        if (remote && Array.isArray(remote.messages)) {
+          setState((local) => {
+            const localCount = local.messages.length + local.operations.length + local.lots.length;
+            const remoteCount =
+              (remote.messages?.length ?? 0) +
+              (remote.operations?.length ?? 0) +
+              (remote.lots?.length ?? 0);
+            // Si la nube tiene más historial (ej. abrir en PC lo que se habló en el celular), hidratarlo
+            if (remoteCount > localCount) {
+              return {
+                lots: Array.isArray(remote.lots) ? remote.lots : local.lots,
+                operations: Array.isArray(remote.operations) ? remote.operations : local.operations,
+                novelties: Array.isArray(remote.novelties) ? remote.novelties : local.novelties,
+                messages: Array.isArray(remote.messages) ? remote.messages : local.messages,
+                primaryMachine: remote.primaryMachine || local.primaryMachine,
+              };
+            }
+            return local;
+          });
+        }
+        setCloudStatus("synced");
+        cloudHydratedRef.current = true;
+      } catch {
+        cloudHydratedRef.current = true;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     saveChatState(storageKey, state);
-  }, [storageKey, state]);
+
+    // Subir cambios a Supabase (debounced) para poder leer el historial en PC y celular
+    if (!cloudHydratedRef.current || cloudStatus === "local_only") return;
+    if (syncTimeoutRef.current) window.clearTimeout(syncTimeoutRef.current);
+    syncTimeoutRef.current = window.setTimeout(async () => {
+      try {
+        const res = await fetch("/api/v1/ai/field-notebook/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ state }),
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (json?.ok && json.data?.pendingMigration) {
+          setCloudStatus("local_only");
+        } else if (json?.ok && json.data?.synced) {
+          setCloudStatus("synced");
+        }
+      } catch {
+        // Silencioso: localStorage mantiene el respaldo inmediato
+      }
+    }, 1400);
+
+    return () => {
+      if (syncTimeoutRef.current) window.clearTimeout(syncTimeoutRef.current);
+    };
+  }, [storageKey, state, cloudStatus]);
+
+  function buildFullChatTranscriptText(): string {
+    const lines: string[] = [
+      `=== HISTORIAL CUADERNO DE CAMPO IA (${todayDate}) ===`,
+      `Máquina principal: ${state.primaryMachine}`,
+      `Bultos registrados: ${state.lots.length} | Operaciones: ${state.operations.length} | Novedades: ${state.novelties.length}`,
+      "",
+    ];
+
+    if (state.lots.length > 0) {
+      lines.push("--- BULTOS ---");
+      for (const l of state.lots) {
+        lines.push(
+          `• ${l.name} (${l.size} · ${l.color} · ${l.fabric}) | Cant: ${l.quantity ?? "sin confirmar"}${
+            l.quantityConfirmed ? " ✓" : " ?"
+          } | Estado: ${l.status} (${l.currentStation})${l.notes ? ` | Nota: ${l.notes}` : ""}`
+        );
+      }
+      lines.push("");
+    }
+
+    if (state.novelties.length > 0) {
+      lines.push("--- NOVEDADES / NOTAS ---");
+      for (const n of state.novelties) {
+        lines.push(`• [${n.date} ${n.timeLabel}] ${n.lotName}: ${n.description}`);
+      }
+      lines.push("");
+    }
+
+    lines.push("--- CONVERSACIÓN COMPLETA ---");
+    for (const m of state.messages) {
+      const who = m.role === "user" ? "OPERARIO" : "IA CORETEXTIL";
+      const body = m.transcript ? `[VOZ] ${m.transcript}` : m.text;
+      lines.push(`[${m.date} ${m.timeLabel}] ${who}: ${body}`);
+      if (m.appliedActions && m.appliedActions.length > 0) {
+        for (const a of m.appliedActions) {
+          lines.push(`   ↳ ${a.label} — ${a.detail}`);
+        }
+      }
+    }
+    return lines.join("\n");
+  }
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -1376,6 +1494,19 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                   🤖 Revisar con la IA
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(buildFullChatTranscriptText());
+                  setCopiedHistory(true);
+                  setTimeout(() => setCopiedHistory(false), 2500);
+                }}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950/80 py-2 text-xs font-bold text-slate-300 hover:border-emerald-500 hover:text-emerald-300"
+              >
+                {copiedHistory
+                  ? "✅ ¡Historial completo del chat copiado!"
+                  : "💬 Copiar historial completo del chat y notas"}
+              </button>
             </div>
           </div>
         </div>

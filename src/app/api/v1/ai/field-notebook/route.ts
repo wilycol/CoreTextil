@@ -1,4 +1,9 @@
 import { getApiUser, ok, fail } from "@/lib/api/http";
+import { createClient } from "@/lib/supabase/server";
+import {
+  formatCatalogContextForPrompt,
+  type DbGarmentCatalogEntry,
+} from "@/lib/abbieCatalog";
 import type {
   FieldChatMessage,
   FieldLot,
@@ -23,9 +28,13 @@ REALIDAD DEL TALLER QUE DEBES DOMINAR:
    - Cuando un proceso requiere otra máquina (ej. el planero en máquina Plana para pretina/cierres, o collarín/presille), el bulto SALE de su mesa -> usa UPDATE_LOT con status="en_otra_maquina" y currentStation="Mesa del planero" (o la estación mencionada).
    - Cuando regresa el bulto -> UPDATE_LOT con status="en_mi_mesa" y currentStation=máquina del operario.
    - Cuando el operario entrega o termina completamente el bulto -> UPDATE_LOT con status="terminado".
-3. PROCESOS Y TARIFAS:
+3. PROCESOS, COLECCIONES Y TARIFAS:
+   - Consulta SIEMPRE el bloque "CATÁLOGO DE COLECCIONES, MODELOS Y TARIFAS DE REFERENCIA VERIFICADAS" cuando el operario nombre un conjunto, colección o proceso.
+   - Si el operario menciona el nombre de una colección/modelo del catálogo (ej. de ABBIE o CoreTextil), reconoce sus prendas/fecha de lanzamiento y úsalos para enriquecer el bulto.
    - Cada proceso que el operario reporte como hecho se registra con LOG_OPERATION (lotName, processName, machine, units, rateCop).
-   - Si el operario aún NO dice cuánto le pagan por ese proceso, coloca rateCop=null (NO inventes tarifas).
+   - Si el operario dice el precio explícitamente, usa SIEMPRE el precio que él dijo.
+   - Si el operario NO dice el precio pero existe una tarifa verificada EXACTA para ese proceso/colección (o esa operación en su máquina) en el catálogo histórico, puedes pre-cargar ese rateCop y avisarle explícitamente en tu respuesta: "Usé la tarifa de referencia de $X del historial, confírmame si sigue igual".
+   - Si NO existe coincidencia verificada en el catálogo y el operario tampoco dijo precio, coloca rateCop=null (NUNCA inventes tarifas).
    - Si el operario luego te dice la tarifa de un proceso ya registrado ("ese de tiros va a 400", "a 350 pesos los dos"), usa UPDATE_OPERATION_RATE referenciando el operationId exacto del contexto.
    - Si el operario corrige una cantidad ("perdón, no eran 24 sino 22"), usa UPDATE_OPERATION_UNITS referenciando el operationId exacto.
    - NUNCA permitas cobrar sin avisar si las unidades reportadas en un proceso superan la cantidad confirmada del bulto: menciónalo amablemente en tu respuesta para confirmar si el bulto traía más piezas.
@@ -68,8 +77,19 @@ function buildContextBlock(params: {
   novelties: FieldNovelty[];
   history: FieldChatMessage[];
   requestReport: boolean;
+  catalogBlock: string;
 }): string {
-  const { operatorName, operatorMachine, todayDate, lots, operations, novelties, history, requestReport } = params;
+  const {
+    operatorName,
+    operatorMachine,
+    todayDate,
+    lots,
+    operations,
+    novelties,
+    history,
+    requestReport,
+    catalogBlock,
+  } = params;
 
   const todayOps = operations.filter((o) => o.date === todayDate);
   const totalToday = todayOps.reduce((acc, o) => acc + Math.round((o.rateCop ?? 0) * o.units), 0);
@@ -131,7 +151,48 @@ NOVEDADES REGISTRADAS:
 ${JSON.stringify(compactNovelties, null, 2)}
 
 HISTORIAL RECIENTE DEL CHAT:
-${JSON.stringify(compactHistory, null, 2)}`;
+${JSON.stringify(compactHistory, null, 2)}
+
+${catalogBlock}`;
+}
+
+async function loadOperatorGarmentCatalog(): Promise<DbGarmentCatalogEntry[]> {
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("garments")
+      .select(
+        "reference_code, name, created_at, garment_operations(operation_name, machine_type, base_rate_cop)"
+      )
+      .order("created_at", { ascending: false })
+      .limit(40);
+
+    if (error || !Array.isArray(data)) return [];
+
+    return data.map((row) => {
+      const rawOps = Array.isArray(row.garment_operations)
+        ? (row.garment_operations as Array<{
+            operation_name?: string;
+            machine_type?: string;
+            base_rate_cop?: number | string;
+          }>)
+        : [];
+      return {
+        referenceCode: String(row.reference_code || ""),
+        name: String(row.name || ""),
+        createdAt: typeof row.created_at === "string" ? row.created_at.slice(0, 10) : undefined,
+        operations: rawOps
+          .filter((o) => o?.operation_name)
+          .map((o) => ({
+            operationName: String(o.operation_name),
+            machineType: String(o.machine_type || "General"),
+            baseRateCop: Number(o.base_rate_cop) || 0,
+          })),
+      };
+    });
+  } catch {
+    return [];
+  }
 }
 
 async function callGeminiMultimodal(
@@ -245,6 +306,9 @@ export async function POST(request: Request) {
   const novelties = Array.isArray(body.novelties) ? (body.novelties as FieldNovelty[]) : [];
   const history = Array.isArray(body.history) ? (body.history as FieldChatMessage[]) : [];
 
+  const dbGarments = await loadOperatorGarmentCatalog();
+  const catalogBlock = formatCatalogContextForPrompt({ dbGarments });
+
   const contextBlock = buildContextBlock({
     operatorName:
       typeof body.operatorName === "string" && body.operatorName.trim()
@@ -257,6 +321,7 @@ export async function POST(request: Request) {
     novelties,
     history,
     requestReport,
+    catalogBlock,
   });
 
   const parts: Array<Record<string, unknown>> = [{ text: contextBlock }];
