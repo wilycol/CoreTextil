@@ -2,16 +2,21 @@ import { getApiUser, ok, fail } from "@/lib/api/http";
 import { createClient } from "@/lib/supabase/server";
 import {
   formatCatalogContextForPrompt,
+  type AbbieModelRecipe,
   type DbGarmentCatalogEntry,
 } from "@/lib/abbieCatalog";
 import {
+  buildExactFinancialLedger,
+  DEFAULT_OPERATOR_PROFILE,
   getPreviousDateStr,
   type ActiveOperationTimer,
+  type CustomModelRecipe,
   type FieldChatMessage,
   type FieldLot,
   type FieldNotebookAction,
   type FieldNovelty,
   type FieldOperation,
+  type OperatorPersonaProfile,
 } from "@/lib/fieldChatTypes";
 
 export const maxDuration = 60;
@@ -36,24 +41,28 @@ REALIDAD DEL TALLER QUE DEBES DOMINAR:
    - El sistema SÍ registra timestamps exactos de inicio y fin para medir tiempo real (minutos y min/ud = SAM real).
    - Cuando el operario diga "estoy empezando a hacer...", "arranco con...", "voy a instalar / pegar...", emite START_OPERATION (lotName, processName, machine, expectedUnits) para marcar la hora exacta de inicio.
    - Cuando el operario reporte que YA HIZO o TERMINÓ una actividad ("confirmado 26 pretinas", "hice esta mañana los pantalones", "le pegué pretina a 24", "hice las 24 chaqueticas", "ayer hice las 26 blusas"), SIEMPRE DEBES EMITIR LOG_OPERATION (no te limites solo a OPEN_LOT). El código cerrará automáticamente el cronómetro en curso (si había uno) y calculará duración real y min/ud exactos.
-4. COLECCIONES ABBIE, TARIFAS Y FECHAS RETROACTIVAS:
-   - Consulta SIEMPRE el bloque "CATÁLOGO REAL DE COLECCIONES ABBIE Y TARIFAS HISTÓRICAS VERIFICADAS".
-   - Cuando el operario nombre un modelo (Antonella, Meilin, Ivana, Francia, Napoleón, Nathalia, Lupe, Maya, Paulina, Allegra, etc.), relaciónalo con su colección ABBIE más reciente y sus operaciones reales.
-   - Si el operario dice el precio explícitamente, usa SIEMPRE ese precio.
-   - Si el operario NO dice el precio pero la operación coincide con una tarifa verificada en el catálogo histórico ABBIE (ej. POSTURA DE PRETINA = 300, PRETINA COMBINADA CON DOBLE DELANTERO = 550, FILETE DE PANTALON CREPE = 1200, FILETE DE CAMISA CON CUELLO = 700, CREPE FILETE DE CAMISA SIN MANGA Y CON INTERLON = 600, POSTURA DE FALSOS MANGA CON BORDE = 500, POSTURA DE CUELLO CAMISERO = 350, FILETE DE PANTALON CON POSTURA DE BOLSILLO = 1000), PRE-CARGA ese rateCop en LOG_OPERATION y avísale breve: "Usé tu tarifa ABBIE de $X (confírmame si cambió)".
-   - Si NO hay coincidencia verificada en el catálogo y tampoco dio precio, coloca rateCop=null (NUNCA inventes tarifas).
-   - FECHAS RETROACTIVAS: Si el operario dice "ayer hice..." o menciona otra fecha, coloca el campo "date": "<fecha YYYY-MM-DD correspondiente>" en LOG_OPERATION y OPEN_LOT (usa la fecha de ayer exacta que viene en el contexto).
-   - Para corregir tarifa o unidades ya registradas usa UPDATE_OPERATION_RATE / UPDATE_OPERATION_UNITS con el operationId exacto del contexto.
+4. RECETAS POR CONJUNTO, PONDERADO, CONJUNTOS NUEVOS Y CERO ALUCINACIÓN CONTABLE:
+   - Consulta SIEMPRE el bloque "1) RECETAS CERRADAS POR CONJUNTO" antes de sugerir o registrar procesos. NUNCA mezcles operaciones de un conjunto en otro (ej. NO pongas POSTURA DE FALSOS MANGA en Meilin ni POSTURA DE PRETINA $300 en Antonella).
+   - Cuando el operario reporte "pantalón completo", "blusa completa", "chaqueta completa" o "conjunto completo" de un modelo que tenga receta:
+     * Preséntale claramente los procesos exactos de SU máquina (ej. Fileteadora) correspondientes a esa prenda/conjunto según la receta, con cada tarifa unitaria y el ponderado exacto por unidad y por lote.
+     * Si el operario ya confirmó explícitamente que los terminó todos, emite una acción LOG_OPERATION por CADA proceso exacto de esa receta. Si todavía está preguntando o verificando, muéstrale el checklist y espera su confirmación antes de cobrar.
+   - CONJUNTOS NUEVOS NO DEFINIDOS: Si el operario trae un conjunto nuevo que aún NO tiene receta en el bloque 1 (ej. Paulina Bengalina, Olivia Bengalina, Adhela, Penélope, etc.), avísale con naturalidad que ese conjunto aún no tiene receta guardada, pídele las operaciones y precios de su máquina (o sugiérele tarifas parecidas del bloque 2 como referencia sin inventar), y cuando las confirme emite SAVE_CUSTOM_RECIPE para guardarlo permanentemente en su base personal!
+   - CERO ARITMÉTICA MENTAL / CONSISTENCIA ESTRICTA:
+     * Cuando des totales o subtotales de lo ya registrado, CITA SIEMPRE las cifras exactas del bloque "LIBRO CONTABLE EXACTO CALCULADO POR CÓDIGO". NUNCA inventes sumas ni digas un total distinto al libro contable.
+     * PROHIBIDO mencionar en tu respuesta una operación como "sumada" o "registrada" si NO existe ya en el libro contable ni estás emitiendo su LOG_OPERATION en el array "actions" de este mismo turno.
+   - FECHAS RETROACTIVAS: Si dice "ayer hice..." o indica una fecha, coloca "date": "<YYYY-MM-DD>" en LOG_OPERATION y OPEN_LOT.
+   - Si el operario dice el precio explícitamente, usa SIEMPRE ese precio. Si corrige tarifa o unidades ya guardadas, usa UPDATE_OPERATION_RATE / UPDATE_OPERATION_UNITS con el operationId exacto.
    - Si las unidades reportadas superan la cantidad confirmada del bulto, avísale amablemente para verificar.
-5. FOTOS Y NOVEDADES / NOTAS:
+5. IDENTIDAD PERSONALIZADA, FOTOS Y NOVEDADES / NOTAS:
+   - Dirígete al operario por su nombre real (ej. Wily) y asume el nombre de aliada contadora configurado en su ficha (ej. Beatriz), con tono cálido, ágil y profesional de taller en Colombia.
+   - Si el operario cambia su nombre, tu nombre o su horario laboral (ej. almuerzo 12:00–13:30), emite UPDATE_PROFILE para guardarlo en su ficha.
    - Si envía foto: obsérvala con detalle para identificar prenda, color, tela o novedades.
-   - Si reporta tela manchada, piezas faltantes, devolución O te pide guardar una nota/observación para el reporte, SIEMPRE emite LOG_NOVELTY (nunca respondas solo "Anotado" con actions=[]).
+   - Si reporta tela manchada, piezas faltantes, devolución O te pide guardar una nota/observación, SIEMPRE emite LOG_NOVELTY.
 6. CIERRE DEL DÍA / REPORTE:
-   - Cuando pida el reporte del día (o requestReport=true), revisa TODO el contexto (operaciones de hoy, de ayer si hubo, procesos en curso, tarifas y tiempos medidos) y pregúntale en forma breve y directa solo lo que falte por confirmar.
+   - Cuando pida el reporte del día (o requestReport=true), cita las cifras EXACTAS del libro contable por fecha/bulto, resume tiempos medidos (recordando que el almuerzo ya se descuenta automáticamente) y pregunta en forma breve solo lo que falte.
 7. ESTILO DE RESPUESTA:
-   - Tono cálido, ágil y práctico (como una compañera experta de taller en Colombia).
-   - Respuestas CORTAS para leer rápido en celular (3–5 líneas salvo en reporte).
-   - Si el operario SOLO dice "me llegó un bulto" (sin decir que ya hizo ni empezó nada), usa OPEN_LOT sin LOG_OPERATION. Pero si dice que YA EMPEZÓ usa START_OPERATION, y si dice que YA HIZO/TERMINÓ SIEMPRE usa LOG_OPERATION.
+   - Respuestas CORTAS y claras para leer rápido en celular (3–6 líneas salvo reportes o desgloses pedidos).
+   - Si solo recibió el bulto sin empezar ni terminar procesos, usa OPEN_LOT sin LOG_OPERATION. Si ya empezó usa START_OPERATION; si ya terminó SIEMPRE usa LOG_OPERATION.
 
 FORMATO DE SALIDA — RESPONDE ÚNICAMENTE JSON VÁLIDO (sin bloques markdown \`\`\`):
 {
@@ -64,16 +73,18 @@ FORMATO DE SALIDA — RESPONDE ÚNICAMENTE JSON VÁLIDO (sin bloques markdown \`
     // OPEN_LOT: { "type": "OPEN_LOT", "name": "...", "garmentType": "...", "size": "...", "color": "...", "fabric": "...", "quantity": 24 | null, "quantityConfirmed": false, "status": "en_mi_mesa", "currentStation": "Fileteadora", "date": "YYYY-MM-DD (opcional)", "notes": "..." }
     // UPDATE_LOT: { "type": "UPDATE_LOT", "lotId": "...", "lotName": "...", "quantity": 24, "quantityConfirmed": true, "status": "en_otra_maquina" | "en_mi_mesa" | "terminado", "currentStation": "...", "size": "...", "color": "...", "fabric": "..." }
     // START_OPERATION: { "type": "START_OPERATION", "lotId": "...", "lotName": "...", "processName": "...", "machine": "Fileteadora", "expectedUnits": 26 | null }
-    // LOG_OPERATION: { "type": "LOG_OPERATION", "lotId": "...", "lotName": "...", "processName": "...", "machine": "Fileteadora", "units": 24, "rateCop": 300 | null, "date": "YYYY-MM-DD (opcional, usar ayer si dice 'ayer')", "note": "" }
+    // LOG_OPERATION: { "type": "LOG_OPERATION", "lotId": "...", "lotName": "...", "processName": "...", "machine": "Fileteadora", "units": 24, "rateCop": 300 | null, "date": "YYYY-MM-DD (opcional)", "note": "" }
     // UPDATE_OPERATION_RATE: { "type": "UPDATE_OPERATION_RATE", "operationId": "...", "lotName": "...", "processName": "...", "rateCop": 400 }
     // UPDATE_OPERATION_UNITS: { "type": "UPDATE_OPERATION_UNITS", "operationId": "...", "lotName": "...", "processName": "...", "units": 22 }
     // LOG_NOVELTY: { "type": "LOG_NOVELTY", "lotId": "...", "lotName": "...", "description": "...", "affectedUnits": 2 | null, "date": "YYYY-MM-DD (opcional)" }
+    // SAVE_CUSTOM_RECIPE: { "type": "SAVE_CUSTOM_RECIPE", "modelKey": "PAULINA", "displayName": "PAULINA BENGALINGA 1 DIC", "fabric": "Bengalina", "machine": "Fileteadora", "operations": [{ "operationName": "...", "part": "pantalón", "rateCop": 1000 }], "notes": "..." }
+    // UPDATE_PROFILE: { "type": "UPDATE_PROFILE", "operatorName": "Wily", "assistantName": "Beatriz", "morningStart": "07:30", "lunchStart": "12:00", "lunchEnd": "13:30", "afternoonEnd": "18:00" }
   ],
-  "missingDataHints": ["Lista corta de datos pendientes por completar hoy, ej: 'Confirmar tarifa de POSTURA DE PRETINA ($300)'"]
+  "missingDataHints": ["Lista corta de datos pendientes por completar hoy"]
 }`;
 
 function buildContextBlock(params: {
-  operatorName: string;
+  persona: OperatorPersonaProfile;
   operatorMachine: string;
   todayDate: string;
   lots: FieldLot[];
@@ -85,7 +96,7 @@ function buildContextBlock(params: {
   catalogBlock: string;
 }): string {
   const {
-    operatorName,
+    persona,
     operatorMachine,
     todayDate,
     lots,
@@ -100,6 +111,24 @@ function buildContextBlock(params: {
   const yesterdayDate = getPreviousDateStr(todayDate);
   const todayOps = operations.filter((o) => o.date === todayDate);
   const totalToday = todayOps.reduce((acc, o) => acc + Math.round((o.rateCop ?? 0) * o.units), 0);
+  const ledger = buildExactFinancialLedger(operations);
+
+  const ledgerLines: string[] = [
+    `Gran total acumulado guardado en todas las fechas: $${ledger.grandTotalCop.toLocaleString("es-CO")} COP`,
+  ];
+  for (const d of ledger.byDate.slice(0, 7)) {
+    ledgerLines.push(
+      `• Fecha ${d.date}: TOTAL EXACTO = $${d.totalCop.toLocaleString("es-CO")} COP (${d.opCount} ops)`
+    );
+    for (const lotEntry of d.byLot) {
+      const opsDetail = lotEntry.ops
+        .map((o) => `${o.processName} (${o.units} × ${o.rateCop !== null ? `$${o.rateCop}` : "pend"} = $${o.totalCop.toLocaleString("es-CO")})`)
+        .join("; ");
+      ledgerLines.push(
+        `    - ${lotEntry.lotName}: Subtotal = $${lotEntry.subtotalCop.toLocaleString("es-CO")} COP → ${opsDetail}`
+      );
+    }
+  }
 
   const compactLots = lots.slice(0, 20).map((l) => ({
     id: l.id,
@@ -115,7 +144,7 @@ function buildContextBlock(params: {
     createdDate: l.createdDate,
   }));
 
-  const compactOps = operations.slice(0, 40).map((o) => ({
+  const compactOps = operations.slice(0, 45).map((o) => ({
     id: o.id,
     lotId: o.lotId,
     lotName: o.lotName,
@@ -152,13 +181,18 @@ function buildContextBlock(params: {
     text: (m.transcript || m.text || "").slice(0, 280),
   }));
 
-  return `CONTEXTO ACTUAL DEL OPERARIO (MEMORIA CONTEXTUAL DEL DÍA):
-- Operario: ${operatorName}
+  return `IDENTIDAD Y CONTEXTO ACTUAL DEL OPERARIO:
+- Nombre del operario: ${persona.operatorName}
+- Tu nombre como aliada contadora en planta: ${persona.assistantName}
 - Máquina principal habitual: ${operatorMachine}
+- Horario laboral habitual: ${persona.morningStart}–${persona.lunchStart} y ${persona.lunchEnd}–${persona.afternoonEnd} (el almuerzo ${persona.lunchStart}–${persona.lunchEnd} se descuenta automáticamente de los cronómetros SAM)
 - Fecha local HOY (Colombia): ${todayDate}
 - Fecha local AYER (Colombia, usar si dice "ayer"): ${yesterdayDate}
-- Total ganado HOY (calculado exacto por código): ${totalToday} COP (${todayOps.length} operaciones hoy)
-- Solicitud explícita de reporte final: ${requestReport ? "SÍ — arma resumen claro (dinero, procesos y tiempos medidos) y pregunta solo lo faltante" : "NO"}
+- Total ganado HOY (calculado exacto por código): $${totalToday.toLocaleString("es-CO")} COP (${todayOps.length} operaciones hoy)
+- Solicitud explícita de reporte final: ${requestReport ? "SÍ — cita las cifras exactas del libro contable y pregunta solo lo faltante" : "NO"}
+
+LIBRO CONTABLE EXACTO CALCULADO POR CÓDIGO (CITA ESTAS CIFRAS EXACTAS — PROHIBIDO SUMAR DE MEMORIA):
+${ledgerLines.join("\n")}
 
 PROCESOS EN CURSO (CRONÓMETRO ACTIVO):
 ${JSON.stringify(compactTimers, null, 2)}
@@ -329,16 +363,33 @@ export async function POST(request: Request) {
   const activeTimers = Array.isArray(body.activeTimers)
     ? (body.activeTimers as ActiveOperationTimer[])
     : [];
+  const customRecipes = Array.isArray(body.customRecipes)
+    ? (body.customRecipes as CustomModelRecipe[])
+    : [];
+  const rawPersona = (body.profile && typeof body.profile === "object"
+    ? body.profile
+    : {}) as Partial<OperatorPersonaProfile>;
+  const persona: OperatorPersonaProfile = {
+    operatorName:
+      rawPersona.operatorName?.trim() ||
+      (typeof body.operatorName === "string" && body.operatorName.trim()) ||
+      DEFAULT_OPERATOR_PROFILE.operatorName,
+    assistantName: rawPersona.assistantName?.trim() || DEFAULT_OPERATOR_PROFILE.assistantName,
+    morningStart: rawPersona.morningStart?.trim() || DEFAULT_OPERATOR_PROFILE.morningStart,
+    lunchStart: rawPersona.lunchStart?.trim() || DEFAULT_OPERATOR_PROFILE.lunchStart,
+    lunchEnd: rawPersona.lunchEnd?.trim() || DEFAULT_OPERATOR_PROFILE.lunchEnd,
+    afternoonEnd: rawPersona.afternoonEnd?.trim() || DEFAULT_OPERATOR_PROFILE.afternoonEnd,
+  };
   const history = Array.isArray(body.history) ? (body.history as FieldChatMessage[]) : [];
 
   const dbGarments = await loadOperatorGarmentCatalog();
-  const catalogBlock = formatCatalogContextForPrompt({ dbGarments });
+  const catalogBlock = formatCatalogContextForPrompt({
+    dbGarments,
+    customRecipes: customRecipes as AbbieModelRecipe[],
+  });
 
   const contextBlock = buildContextBlock({
-    operatorName:
-      typeof body.operatorName === "string" && body.operatorName.trim()
-        ? body.operatorName.trim()
-        : "Operario",
+    persona,
     operatorMachine,
     todayDate,
     lots,

@@ -5,17 +5,20 @@ import { formatCop } from "@/lib/cop";
 import {
   computeDaySummary,
   computeOperationTiming,
+  DEFAULT_OPERATOR_PROFILE,
   getColombiaDateStr,
   getColombiaTimeLabel,
   sanitizeDateStr,
   type ActiveOperationTimer,
   type AppliedActionSummary,
+  type CustomModelRecipe,
   type FieldChatMessage,
   type FieldLot,
   type FieldNotebookAction,
   type FieldNotebookState,
   type FieldOperation,
   type LotLocationStatus,
+  type OperatorPersonaProfile,
 } from "@/lib/fieldChatTypes";
 
 const MACHINES = [
@@ -32,6 +35,8 @@ const DEFAULT_STATE: FieldNotebookState = {
   novelties: [],
   messages: [],
   activeTimers: [],
+  customRecipes: [],
+  profile: DEFAULT_OPERATOR_PROFILE,
   primaryMachine: "Fileteadora",
 };
 
@@ -51,6 +56,10 @@ function loadChatState(storageKey: string): FieldNotebookState {
       novelties: Array.isArray(parsed.novelties) ? parsed.novelties : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
       activeTimers: Array.isArray(parsed.activeTimers) ? parsed.activeTimers : [],
+      customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
+      profile: parsed.profile
+        ? { ...DEFAULT_OPERATOR_PROFILE, ...parsed.profile }
+        : DEFAULT_OPERATOR_PROFILE,
       primaryMachine:
         typeof parsed.primaryMachine === "string" && parsed.primaryMachine
           ? parsed.primaryMachine
@@ -117,6 +126,11 @@ function applyActionsToState(
   const operations = [...prev.operations];
   const novelties = [...prev.novelties];
   const activeTimers: ActiveOperationTimer[] = [...(prev.activeTimers ?? [])];
+  const customRecipes: CustomModelRecipe[] = [...(prev.customRecipes ?? [])];
+  let profile: OperatorPersonaProfile = {
+    ...DEFAULT_OPERATOR_PROFILE,
+    ...(prev.profile ?? {}),
+  };
   const summaries: AppliedActionSummary[] = [];
 
   for (const act of actions) {
@@ -318,7 +332,7 @@ function applyActionsToState(
         activeTimers.splice(matchedTimerIdx, 1);
       }
 
-      const timing = computeOperationTiming(startedAt, completedAt, units);
+      const timing = computeOperationTiming(startedAt, completedAt, units, profile);
       const rateCop = typeof act.rateCop === "number" && act.rateCop > 0 ? Math.round(act.rateCop) : null;
       const totalCop = rateCop !== null ? Math.round(rateCop * units) : 0;
 
@@ -350,7 +364,9 @@ function applyActionsToState(
 
       const timingTag =
         timing.durationMinutes && timing.minutesPerUnit
-          ? ` · ⏱️ ${timing.durationMinutes} min (${timing.minutesPerUnit} min/ud)`
+          ? ` · ⏱️ ${timing.durationMinutes} min (${timing.minutesPerUnit} min/ud${
+              timing.lunchDeductedMinutes > 0 ? `, -${timing.lunchDeductedMinutes}m almuerzo` : ""
+            })`
           : "";
       const dateTag = opDate !== ctx.todayDate ? ` · 📅 ${opDate}` : "";
 
@@ -447,11 +463,70 @@ function applyActionsToState(
         label: `📝 Nota / Novedad registrada`,
         detail: `${nov.lotName}: ${nov.description}${nov.affectedUnits ? ` (${nov.affectedUnits} uds)` : ""}`,
       });
+      continue;
+    }
+
+    if (act.type === "SAVE_CUSTOM_RECIPE") {
+      const modelKey = (act.modelKey || act.displayName || "MODELO").trim().toUpperCase();
+      const displayName = (act.displayName || modelKey).trim();
+      const validOps = Array.isArray(act.operations)
+        ? act.operations
+            .filter((o) => o && typeof o.operationName === "string" && o.operationName.trim())
+            .map((o) => ({
+              operationName: o.operationName.trim(),
+              part: (o.part || "conjunto").trim().toLowerCase(),
+              rateCop: Math.max(0, Math.round(Number(o.rateCop) || 0)),
+            }))
+        : [];
+      if (validOps.length === 0) continue;
+
+      const recipe: CustomModelRecipe = {
+        modelKey,
+        displayName,
+        fabric: (act.fabric || "Por definir").trim(),
+        machine: (act.machine || prev.primaryMachine || "Fileteadora").trim(),
+        verifiedSource: "user_custom",
+        operations: validOps,
+        notes: act.notes,
+      };
+      const existingIdx = customRecipes.findIndex(
+        (r) => r.modelKey.toUpperCase() === modelKey
+      );
+      if (existingIdx >= 0) {
+        customRecipes[existingIdx] = recipe;
+      } else {
+        customRecipes.unshift(recipe);
+      }
+      const totalPerSet = validOps.reduce((acc, o) => acc + o.rateCop, 0);
+      summaries.push({
+        type: "SAVE_CUSTOM_RECIPE",
+        label: `📚 Receta aprendida: ${displayName}`,
+        detail: `${validOps.length} proceso(s) en ${recipe.machine} · Total conjunto: ${formatCop(totalPerSet)}/ud`,
+      });
+      continue;
+    }
+
+    if (act.type === "UPDATE_PROFILE") {
+      profile = {
+        ...profile,
+        operatorName: act.operatorName?.trim() || profile.operatorName,
+        assistantName: act.assistantName?.trim() || profile.assistantName,
+        morningStart: act.morningStart?.trim() || profile.morningStart,
+        lunchStart: act.lunchStart?.trim() || profile.lunchStart,
+        lunchEnd: act.lunchEnd?.trim() || profile.lunchEnd,
+        afternoonEnd: act.afternoonEnd?.trim() || profile.afternoonEnd,
+      };
+      summaries.push({
+        type: "UPDATE_PROFILE",
+        label: `👤 Ficha actualizada: ${profile.operatorName} & ${profile.assistantName}`,
+        detail: `Horario ${profile.morningStart}–${profile.lunchStart} / ${profile.lunchEnd}–${profile.afternoonEnd} (almuerzo descontado en SAM)`,
+      });
+      continue;
     }
   }
 
   return {
-    nextState: { ...prev, lots, operations, novelties, activeTimers },
+    nextState: { ...prev, lots, operations, novelties, activeTimers, customRecipes, profile },
     summaries,
   };
 }
@@ -507,6 +582,7 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [selectedLotId, setSelectedLotId] = useState<string | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
   const [copiedReport, setCopiedReport] = useState(false);
   const [copiedHistory, setCopiedHistory] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<"idle" | "synced" | "local_only">("idle");
@@ -526,6 +602,10 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
     [state, reportDate, todayDate]
   );
   const activeTimers = state.activeTimers ?? [];
+  const persona: OperatorPersonaProfile = {
+    ...DEFAULT_OPERATOR_PROFILE,
+    ...(state.profile ?? {}),
+  };
   const selectedLot = useMemo(
     () => state.lots.find((l) => l.id === selectedLotId) ?? null,
     [state.lots, selectedLotId]
@@ -563,6 +643,12 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                 activeTimers: Array.isArray(remote.activeTimers)
                   ? remote.activeTimers
                   : local.activeTimers ?? [],
+                customRecipes: Array.isArray(remote.customRecipes)
+                  ? remote.customRecipes
+                  : local.customRecipes ?? [],
+                profile: remote.profile
+                  ? { ...DEFAULT_OPERATOR_PROFILE, ...remote.profile }
+                  : local.profile ?? DEFAULT_OPERATOR_PROFILE,
                 primaryMachine: remote.primaryMachine || local.primaryMachine,
               };
             }
@@ -714,6 +800,8 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
           operations: state.operations,
           novelties: state.novelties,
           activeTimers: state.activeTimers ?? [],
+          customRecipes: state.customRecipes ?? [],
+          profile: persona,
           history: historySnapshot.slice(-14),
           requestReport: Boolean(opts.requestReport),
         }),
@@ -969,18 +1057,26 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
             <div className="flex items-center gap-2">
               <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <h2 className="text-lg font-extrabold text-slate-100">
-                🤖 Cuaderno de Campo IA
+                🤖 {persona.assistantName} · Cuaderno IA
               </h2>
               <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-cyan-300">
-                Alfa · Voz + Foto
+                Voz + Foto + SAM
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              Háblame mientras coses: anoto tus bultos, pases al planero, tarifas y armo tu reporte.
+              Operario: <strong className="text-slate-200">{persona.operatorName}</strong> · Horario {persona.morningStart}–{persona.lunchStart} / {persona.lunchEnd}–{persona.afternoonEnd} (almuerzo descontado en SAM).
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowProfileModal(true)}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:border-cyan-500"
+              title="Editar nombre del operario, nombre de tu aliada IA y horario de almuerzo"
+            >
+              👤 {persona.operatorName}
+            </button>
             <select
               value={state.primaryMachine}
               onChange={(e) => updateMachine(e.target.value)}
@@ -1694,6 +1790,139 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                   : "💬 Copiar historial completo del chat y notas"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* 6. MODAL PERFIL DE OPERARIO, ALIADA IA Y HORARIO LABORAL */}
+      {showProfileModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-cyan-500/40 bg-slate-900 p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-100">
+                  👤 Ficha Personal y Horario SAM
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Personaliza tu nombre, tu aliada contadora y tu pausa de almuerzo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="font-bold text-slate-300">Tu nombre (Operario)</span>
+                <input
+                  type="text"
+                  value={persona.operatorName}
+                  onChange={(e) =>
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...persona, operatorName: e.target.value },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-500 focus:outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-bold text-slate-300">Nombre de tu IA</span>
+                <input
+                  type="text"
+                  value={persona.assistantName}
+                  onChange={(e) =>
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...persona, assistantName: e.target.value },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-500 focus:outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-bold text-slate-300">Inicio mañana</span>
+                <input
+                  type="time"
+                  value={persona.morningStart}
+                  onChange={(e) =>
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...persona, morningStart: e.target.value },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-bold text-slate-300">Fin tarde</span>
+                <input
+                  type="time"
+                  value={persona.afternoonEnd}
+                  onChange={(e) =>
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...persona, afternoonEnd: e.target.value },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-bold text-emerald-300">Inicio almuerzo</span>
+                <input
+                  type="time"
+                  value={persona.lunchStart}
+                  onChange={(e) =>
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...persona, lunchStart: e.target.value },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-emerald-500/40 bg-slate-950 px-3 py-2 text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-bold text-emerald-300">Fin almuerzo</span>
+                <input
+                  type="time"
+                  value={persona.lunchEnd}
+                  onChange={(e) =>
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...persona, lunchEnd: e.target.value },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-emerald-500/40 bg-slate-950 px-3 py-2 text-slate-100"
+                />
+              </label>
+            </div>
+
+            {(state.customRecipes?.length ?? 0) > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs">
+                <p className="font-bold text-cyan-300">
+                  📚 Recetas personalizadas aprendidas ({state.customRecipes?.length}):
+                </p>
+                {state.customRecipes?.map((r) => (
+                  <p key={r.modelKey} className="text-[11px] text-slate-300">
+                    • <strong>{r.displayName}</strong> ({r.operations.length} ops ·{" "}
+                    {formatCop(r.operations.reduce((a, o) => a + o.rateCop, 0))}/ud)
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowProfileModal(false)}
+              className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-black text-white hover:bg-emerald-500"
+            >
+              ✅ Guardar y cerrar
+            </button>
           </div>
         </div>
       )}

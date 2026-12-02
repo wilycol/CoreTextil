@@ -15,6 +15,8 @@ function sanitizeStateForCloud(raw: Partial<FieldNotebookState>): FieldNotebookS
     novelties: Array.isArray(raw.novelties) ? raw.novelties.slice(0, 100) : [],
     messages: trimmedMessages,
     activeTimers: Array.isArray(raw.activeTimers) ? raw.activeTimers.slice(0, 20) : [],
+    customRecipes: Array.isArray(raw.customRecipes) ? raw.customRecipes.slice(0, 100) : [],
+    profile: raw.profile && typeof raw.profile === "object" ? raw.profile : undefined,
     primaryMachine:
       typeof raw.primaryMachine === "string" && raw.primaryMachine.trim()
         ? raw.primaryMachine.trim()

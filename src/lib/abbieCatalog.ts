@@ -982,42 +982,203 @@ export const ABBIE_HISTORICAL_TARIFFS: AbbieHistoricalTariff[] = [
   }
 ];
 
+export interface ModelRecipeOperation {
+  operationName: string;
+  part: string; // ej. "pantalón" | "blusa" | "chaqueta" | "chaleco" | "enterizo" | "conjunto"
+  rateCop: number;
+  machine?: string;
+}
+
+export interface AbbieModelRecipe {
+  modelKey: string;       // ej. "ANTONELLA"
+  displayName: string;    // ej. "ANTONELLA CREPE 20 NOV"
+  fabric: string;
+  machine: string;
+  verifiedSource: "abbie_official" | "abbie_history" | "user_custom";
+  operations: ModelRecipeOperation[];
+  notes?: string;
+}
+
+// Recetas CERRADAS y verificadas de MAQUINA FILETEADORA por conjunto/modelo (ABBIE oficial + Historial WILLY 19N).
+// Cada receta separa las operaciones por prenda ("pantalón", "blusa", "chaqueta", etc.) para calcular
+// exactamente el ponderado cuando el operario dice "pantalón completo", "blusa completa" o "conjunto completo".
+export const ABBIE_MODEL_RECIPES: AbbieModelRecipe[] = [
+  {
+    modelKey: "ANTONELLA",
+    displayName: "ANTONELLA CREPE 20 NOV",
+    fabric: "Crepé",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_official",
+    operations: [
+      { operationName: "CREPE FILETE DE CAMISA SIN MANGA Y CON INTERLON", part: "blusa", rateCop: 600 },
+      { operationName: "POSTURA DE CUELLO CAMISERO", part: "blusa", rateCop: 350 },
+      { operationName: "POSTURA DE FALSOS MANGA CON BORDE", part: "blusa", rateCop: 500 },
+      { operationName: "filete de pantalón crepe con pretina combinada", part: "pantalón", rateCop: 1250 },
+      { operationName: "PRETINA COMBINADA CON DOBLE DELANTERO", part: "pantalón", rateCop: 550 },
+    ],
+    notes: "Blusa completa = $1.450/ud (3 ops). Pantalón completo = $1.800/ud (2 ops). Conjunto completo = $3.250/ud (5 ops). NO usa POSTURA DE PRETINA de $300.",
+  },
+  {
+    modelKey: "MEILIN",
+    displayName: "MEILIN 26 NOV",
+    fabric: "Burda",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_official",
+    operations: [
+      { operationName: "FILETE DE CAMISA CON CUELLO", part: "chaqueta", rateCop: 700 },
+      { operationName: "CAUCHO DE CAMISA INFERIOR", part: "chaqueta", rateCop: 300 },
+      { operationName: "FILETE DE PANTALON CON POSTURA DE BOLSILLO", part: "pantalón", rateCop: 1000 },
+      { operationName: "POSTURA DE PRETINA", part: "pantalón", rateCop: 300 },
+    ],
+    notes: "Chaqueta/camisa completa = $1.000/ud (2 ops; en lotes anteriores como MEILIN 10 NOV a veces incluye FILETE DE RIBETEX4 $250 si el operario lo confirma). Pantalón completo = $1.300/ud (2 ops). Conjunto completo = $2.300/ud (4 ops). NO lleva POSTURA DE FALSOS MANGA CON BORDE.",
+  },
+  {
+    modelKey: "IVANA",
+    displayName: "IVANA / IVANNA CREPE (24 NOV / 11 NOV)",
+    fabric: "Crepé",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_history",
+    operations: [
+      { operationName: "filete de camisa crepe con interlon y bordes", part: "blusa", rateCop: 1300 },
+      { operationName: "POSTURA DE CUELLO CAMISERO", part: "blusa", rateCop: 350 },
+      { operationName: "FILETE DE PANTALON CREPE", part: "pantalón", rateCop: 1200 },
+      { operationName: "POSTURA DE PRETINA", part: "pantalón", rateCop: 300 },
+    ],
+    notes: "Blusa = $1.650/ud (2 ops). Pantalón = $1.500/ud (2 ops). Conjunto = $3.150/ud (4 ops).",
+  },
+  {
+    modelKey: "FRANCIA",
+    displayName: "FRANCIA (17 NOV / #1 y #2)",
+    fabric: "Crepé",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_history",
+    operations: [
+      { operationName: "BLUSA CREPE SIN MANGA, CON BORDES Y UNION DELANTERA", part: "blusa", rateCop: 800 },
+      { operationName: "POSTURA DE FALSOS MANGA CON BORDE", part: "blusa", rateCop: 500 },
+      { operationName: "filete de pantalón crepe con pretina combinada", part: "pantalón", rateCop: 1250 },
+      { operationName: "PRETINA COMBINADA CON DOBLE DELANTERO", part: "pantalón", rateCop: 550 },
+    ],
+    notes: "Blusa = $1.300/ud (2 ops). Pantalón = $1.800/ud (2 ops). Conjunto = $3.100/ud (4 ops).",
+  },
+  {
+    modelKey: "NAPOLEON",
+    displayName: "NAPOLEON BENGALINA (21 NOV / 6 NOV)",
+    fabric: "Bengalina",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_history",
+    operations: [
+      { operationName: "CHALECO CON UNION DELANTERO Y BORDES (SIZA, INF, FRONTAL)", part: "chaleco", rateCop: 1100 },
+      { operationName: "FILETE DE PANTALON CON POSTURA DE BOLSILLO", part: "pantalón", rateCop: 1000 },
+      { operationName: "PRETINA COMBINADA CON DOBLE DELANTERO", part: "pantalón", rateCop: 550 },
+    ],
+    notes: "Chaleco = $1.100/ud (1 op). Pantalón = $1.550/ud (2 ops). Conjunto = $2.650/ud (3 ops).",
+  },
+  {
+    modelKey: "NATHALIA",
+    displayName: "NATHALIA BURDA ADIDAS",
+    fabric: "Burda",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_history",
+    operations: [
+      { operationName: "FILETE DE CAMISA RANGLAN CON CUELLO", part: "camisa", rateCop: 900 },
+      { operationName: "POSTURA DE PUÑOS A MANGAS", part: "camisa", rateCop: 300 },
+      { operationName: "FILETE DE PANTALON CON POSTURA DE BOLSILLO", part: "pantalón", rateCop: 1000 },
+      { operationName: "POSTURA DE PRETINA", part: "pantalón", rateCop: 300 },
+    ],
+    notes: "Camisa = $1.200/ud (2 ops). Pantalón = $1.300/ud (2 ops). Conjunto = $2.500/ud (4 ops).",
+  },
+  {
+    modelKey: "LUPE",
+    displayName: "LUPE CREPE CUELLO V (14 NOV)",
+    fabric: "Crepé",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_history",
+    operations: [
+      { operationName: "filete de camisa sin cuello y sin mangas, con borde de falso", part: "blusa", rateCop: 500 },
+      { operationName: "POSTURA DE FALSOS MANGA CON BORDE", part: "blusa", rateCop: 500 },
+      { operationName: "CAUCHO DE CAMISA INFERIOR", part: "blusa", rateCop: 300 },
+      { operationName: "FILETE DE PANTALON CREPE", part: "pantalón", rateCop: 1200 },
+      { operationName: "POSTURA DE PRETINA", part: "pantalón", rateCop: 300 },
+      { operationName: "montar sesgo a pretina", part: "pantalón", rateCop: 200 },
+    ],
+    notes: "Blusa = $1.300/ud (3 ops). Pantalón = $1.700/ud (3 ops). Conjunto = $3.000/ud (6 ops).",
+  },
+  {
+    modelKey: "ALLEGRA",
+    displayName: "ALLEGRA ADIDAS (5 NOV)",
+    fabric: "Burda",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_history",
+    operations: [
+      { operationName: "FILETE DE CAMISA CON CUELLO", part: "camisa", rateCop: 700 },
+      { operationName: "POSTURA DE PUÑOS A MANGAS", part: "camisa", rateCop: 300 },
+    ],
+    notes: "Camisa observada = $1.000/ud (2 ops). Si el operario agrega operaciones de pantalón/short, guardarlas con SAVE_CUSTOM_RECIPE.",
+  },
+  {
+    modelKey: "MAYA",
+    displayName: "MAYA (9 NOV — Enterizo cierre)",
+    fabric: "Algodón",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_history",
+    operations: [
+      { operationName: "FILETE DE ENTERIZO COMPLETO", part: "enterizo", rateCop: 1500 },
+    ],
+    notes: "Enterizo completo = $1.500/ud (1 op).",
+  },
+];
+
 export function formatCatalogContextForPrompt(params: {
   dbGarments: DbGarmentCatalogEntry[];
   abbieCollections?: AbbieCollectionItem[];
   abbieTariffs?: AbbieHistoricalTariff[];
+  customRecipes?: AbbieModelRecipe[];
 }): string {
   const collections = params.abbieCollections ?? ABBIE_COLLECTIONS;
   const tariffs = params.abbieTariffs ?? ABBIE_HISTORICAL_TARIFFS;
   const dbGarments = params.dbGarments ?? [];
+  const customRecipes = params.customRecipes ?? [];
+
+  const allRecipes: AbbieModelRecipe[] = [...customRecipes, ...ABBIE_MODEL_RECIPES];
 
   const lines: string[] = [
-    "CATÁLOGO REAL DE COLECCIONES ABBIE Y TARIFAS HISTÓRICAS VERIFICADAS:",
-    "NOTA CLAVE DE USO: Cuando el operario mencione un modelo/colección (ej. Antonella, Ivana, Francia, Meilin, Napoleón, Nathalia, Lupe, Maya, Paulina, Olivia, Allegra, Belinda, Penélope, Abril), relaciónalo con la colección más reciente de ABBIE (nombre + fecha de lanzamiento) y sugiere/aplica la tarifa verificada de FILETEADORA si coincide con la operación reportada, pidiéndole siempre confirmar si la tarifa sigue igual.",
+    "CATÁLOGO OFICIAL DE RECETAS POR CONJUNTO ABBIE Y TARIFAS VERIFICADAS:",
+    "REGLA ESTRICTA DE RECETAS: NUNCA mezcles operaciones de un modelo en otro (ej. NO pongas POSTURA DE FALSOS MANGA en Meilin ni POSTURA DE PRETINA $300 en Antonella). Cuando el operario diga 'pantalón completo', 'blusa completa', 'chaqueta completa' o 'conjunto completo' de un modelo que tenga receta aquí abajo, muéstrale EXACTAMENTE las operaciones de esa prenda para su máquina con sus tarifas y el total ponderado por unidad y por lote. Si llega un conjunto NUEVO sin receta abajo (ej. Paulina Bengalina, Olivia, Adhela, Penélope, etc.), pídele las operaciones/precios que le dieron en ABBIE y guárdalas con SAVE_CUSTOM_RECIPE para recordarlo siempre.",
   ];
 
+  lines.push("\n1) RECETAS CERRADAS POR CONJUNTO (MAQUINA FILETEADORA):");
+  for (const r of allRecipes) {
+    const totalSet = r.operations.reduce((acc, o) => acc + Math.round(o.rateCop), 0);
+    const opsStr = r.operations
+      .map((o) => `[${o.part}] ${o.operationName} ($${o.rateCop})`)
+      .join(" + ");
+    lines.push(
+      `   * ${r.displayName} (${r.fabric} · ${r.verifiedSource}) → TOTAL CONJUNTO: $${totalSet}/ud | ${opsStr}${r.notes ? ` | ${r.notes}` : ""}`
+    );
+  }
+
   if (tariffs.length > 0) {
-    lines.push("\n1) Tarifas históricas verificadas de MAQUINA FILETEADORA (Historial ABBIE):");
-    for (const t of tariffs) {
-      lines.push(
-        `   - ${t.operationName}: $${t.rateCop} COP [${t.collectionName}${t.fabric ? ` · ${t.fabric}` : ""}]`
-      );
-    }
+    lines.push("\n2) Catálogo de tarifas sueltas de referencia (para conjuntos nuevos no listados arriba):");
+    lines.push(
+      "   " +
+        tariffs
+          .map((t) => `${t.operationName}: $${t.rateCop}`)
+          .join(" | ")
+    );
   }
 
   if (collections.length > 0) {
-    lines.push("\n2) Colecciones activas/recientes de ABBIE (más nuevas primero):");
-    // Enviar las 75 más recientes (oct–dic 2026) compactas para máxima precisión sin inflar tokens
+    lines.push("\n3) Colecciones recientes de ABBIE (más nuevas primero — las que no tienen receta arriba son 'conjunto nuevo por definir'):");
     const compactList = collections
-      .slice(0, 75)
+      .slice(0, 60)
       .map((c) => `${c.name} (${c.launchDate}${c.fabricHints ? `, ${c.fabricHints}` : ""})`)
       .join(" | ");
     lines.push(`   ${compactList}`);
   }
 
   if (dbGarments.length > 0) {
-    lines.push("\n3) Modelos y operaciones registradas en CoreTextil DB:");
-    for (const g of dbGarments.slice(0, 30)) {
+    lines.push("\n4) Modelos y operaciones registradas en CoreTextil DB:");
+    for (const g of dbGarments.slice(0, 20)) {
       const opsText =
         g.operations.length > 0
           ? g.operations

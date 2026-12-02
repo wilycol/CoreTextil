@@ -64,6 +64,39 @@ export interface FieldNovelty {
   photo?: string | null;
 }
 
+export interface OperatorPersonaProfile {
+  operatorName: string;   // ej. "Wily"
+  assistantName: string;  // ej. "Beatriz"
+  morningStart: string;   // "07:30"
+  lunchStart: string;     // "12:00"
+  lunchEnd: string;       // "13:30"
+  afternoonEnd: string;   // "18:00"
+}
+
+export const DEFAULT_OPERATOR_PROFILE: OperatorPersonaProfile = {
+  operatorName: "Wily",
+  assistantName: "Beatriz",
+  morningStart: "07:30",
+  lunchStart: "12:00",
+  lunchEnd: "13:30",
+  afternoonEnd: "18:00",
+};
+
+export interface CustomModelRecipe {
+  modelKey: string;
+  displayName: string;
+  fabric: string;
+  machine: string;
+  verifiedSource: "user_custom";
+  operations: Array<{
+    operationName: string;
+    part: string;
+    rateCop: number;
+    machine?: string;
+  }>;
+  notes?: string;
+}
+
 export interface AppliedActionSummary {
   type:
     | "OPEN_LOT"
@@ -72,7 +105,9 @@ export interface AppliedActionSummary {
     | "LOG_OPERATION"
     | "UPDATE_OPERATION_RATE"
     | "UPDATE_OPERATION_UNITS"
-    | "LOG_NOVELTY";
+    | "LOG_NOVELTY"
+    | "SAVE_CUSTOM_RECIPE"
+    | "UPDATE_PROFILE";
   label: string;
   detail: string;
   amountCop?: number | null;
@@ -164,6 +199,28 @@ export type FieldNotebookAction =
       description: string;
       affectedUnits?: number | null;
       date?: string;
+    }
+  | {
+      type: "SAVE_CUSTOM_RECIPE";
+      modelKey: string;
+      displayName: string;
+      fabric?: string;
+      machine?: string;
+      operations: Array<{
+        operationName: string;
+        part?: string;
+        rateCop: number;
+      }>;
+      notes?: string;
+    }
+  | {
+      type: "UPDATE_PROFILE";
+      operatorName?: string;
+      assistantName?: string;
+      morningStart?: string;
+      lunchStart?: string;
+      lunchEnd?: string;
+      afternoonEnd?: string;
     };
 
 export interface FieldNotebookState {
@@ -172,37 +229,139 @@ export interface FieldNotebookState {
   novelties: FieldNovelty[];
   messages: FieldChatMessage[];
   activeTimers?: ActiveOperationTimer[];
+  customRecipes?: CustomModelRecipe[];
+  profile?: OperatorPersonaProfile;
   primaryMachine: string;
 }
 
-/** Calcula duración exacta y métricas de ritmo (SAM real y uds/hora) en código puro. */
+function parseHhMmToMinutes(hhmm: string | undefined, fallbackMin: number): number {
+  if (!hhmm || !/^\d{1,2}:\d{2}$/.test(hhmm.trim())) return fallbackMin;
+  const [h, m] = hhmm.trim().split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return fallbackMin;
+  return h * 60 + m;
+}
+
+/** Convierte un timestamp UTC/ISO a minutos desde medianoche hora Colombia (UTC-5 fijo, sin DST). */
+function getColombiaMinutesOfDay(ms: number): { dayIndex: number; minuteOfDay: number } {
+  const colMs = ms - 5 * 60 * 60 * 1000;
+  const totalMin = Math.floor(colMs / 60000);
+  const dayIndex = Math.floor(totalMin / 1440);
+  const minuteOfDay = ((totalMin % 1440) + 1440) % 1440;
+  return { dayIndex, minuteOfDay };
+}
+
+/**
+ * Calcula duración exacta y métricas de ritmo (SAM real y uds/hora) en código puro,
+ * descontando automáticamente la pausa de almuerzo (ej. 12:00–13:30 hora Colombia)
+ * cuando el trabajo cruza el mediodía.
+ */
 export function computeOperationTiming(
   startedAt: string | null | undefined,
   completedAt: string,
-  units: number
+  units: number,
+  schedule?: Pick<OperatorPersonaProfile, "lunchStart" | "lunchEnd">
 ): {
   durationMinutes: number | null;
   minutesPerUnit: number | null;
   unitsPerHour: number | null;
+  lunchDeductedMinutes: number;
 } {
   if (!startedAt) {
-    return { durationMinutes: null, minutesPerUnit: null, unitsPerHour: null };
+    return { durationMinutes: null, minutesPerUnit: null, unitsPerHour: null, lunchDeductedMinutes: 0 };
   }
   const startMs = Date.parse(startedAt);
   const endMs = Date.parse(completedAt);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
-    return { durationMinutes: null, minutesPerUnit: null, unitsPerHour: null };
+    return { durationMinutes: null, minutesPerUnit: null, unitsPerHour: null, lunchDeductedMinutes: 0 };
   }
   const rawMinutes = (endMs - startMs) / 60000;
   // Ignorar lapsos irreales > 16h (ej. timer olvidado de un día anterior)
   if (rawMinutes < 0.25 || rawMinutes > 960) {
-    return { durationMinutes: null, minutesPerUnit: null, unitsPerHour: null };
+    return { durationMinutes: null, minutesPerUnit: null, unitsPerHour: null, lunchDeductedMinutes: 0 };
   }
-  const durationMinutes = Math.round(rawMinutes * 10) / 10;
+
+  // Descuento automático de pausa de almuerzo si inicio y fin caen en el mismo día Colombia
+  let lunchDeductedMinutes = 0;
+  const lunchStartMin = parseHhMmToMinutes(schedule?.lunchStart, 12 * 60);
+  const lunchEndMin = parseHhMmToMinutes(schedule?.lunchEnd, 13 * 60 + 30);
+  if (lunchEndMin > lunchStartMin) {
+    const sCol = getColombiaMinutesOfDay(startMs);
+    const eCol = getColombiaMinutesOfDay(endMs);
+    if (sCol.dayIndex === eCol.dayIndex) {
+      const overlapStart = Math.max(sCol.minuteOfDay, lunchStartMin);
+      const overlapEnd = Math.min(eCol.minuteOfDay, lunchEndMin);
+      if (overlapEnd > overlapStart) {
+        lunchDeductedMinutes = overlapEnd - overlapStart;
+      }
+    }
+  }
+
+  const effectiveMinutes = Math.max(0.25, rawMinutes - lunchDeductedMinutes);
+  const durationMinutes = Math.round(effectiveMinutes * 10) / 10;
   const safeUnits = Math.max(1, units);
   const minutesPerUnit = Math.round((durationMinutes / safeUnits) * 100) / 100;
   const unitsPerHour = Math.round((safeUnits / (durationMinutes / 60)) * 10) / 10;
-  return { durationMinutes, minutesPerUnit, unitsPerHour };
+  return { durationMinutes, minutesPerUnit, unitsPerHour, lunchDeductedMinutes };
+}
+
+/**
+ * Calcula el libro contable EXACTO por fecha y por bulto en TypeScript puro.
+ * Se inyecta al prompt de la IA para que JAMÁS invente ni calcule sumas mentalmente (0% alucinación).
+ */
+export function buildExactFinancialLedger(operations: FieldOperation[]): {
+  grandTotalCop: number;
+  byDate: Array<{
+    date: string;
+    totalCop: number;
+    opCount: number;
+    byLot: Array<{
+      lotName: string;
+      subtotalCop: number;
+      ops: Array<{ processName: string; units: number; rateCop: number | null; totalCop: number }>;
+    }>;
+  }>;
+} {
+  const dateMap = new Map<string, FieldOperation[]>();
+  for (const op of operations) {
+    const arr = dateMap.get(op.date) ?? [];
+    arr.push(op);
+    dateMap.set(op.date, arr);
+  }
+
+  const dates = Array.from(dateMap.keys()).sort((a, b) => b.localeCompare(a));
+  let grandTotalCop = 0;
+
+  const byDate = dates.map((date) => {
+    const ops = dateMap.get(date) ?? [];
+    const lotMap = new Map<string, FieldOperation[]>();
+    for (const op of ops) {
+      const key = op.lotName.trim();
+      const arr = lotMap.get(key) ?? [];
+      arr.push(op);
+      lotMap.set(key, arr);
+    }
+
+    let dateTotal = 0;
+    const byLot = Array.from(lotMap.entries()).map(([lotName, lotOps]) => {
+      const mapped = lotOps.map((o) => {
+        const exact = o.rateCop !== null && o.rateCop > 0 ? Math.round(o.rateCop * o.units) : 0;
+        return {
+          processName: o.processName,
+          units: o.units,
+          rateCop: o.rateCop,
+          totalCop: exact,
+        };
+      });
+      const subtotalCop = mapped.reduce((acc, x) => acc + x.totalCop, 0);
+      dateTotal += subtotalCop;
+      return { lotName, subtotalCop, ops: mapped };
+    });
+
+    grandTotalCop += dateTotal;
+    return { date, totalCop: dateTotal, opCount: ops.length, byLot };
+  });
+
+  return { grandTotalCop, byDate };
 }
 
 /** Valida que una fecha opcional venga en formato YYYY-MM-DD válido. */

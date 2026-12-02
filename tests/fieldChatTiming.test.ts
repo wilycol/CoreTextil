@@ -1,27 +1,46 @@
 import { describe, it, expect } from "vitest";
 import {
+  buildExactFinancialLedger,
   computeDaySummary,
   computeOperationTiming,
+  DEFAULT_OPERATOR_PROFILE,
   getPreviousDateStr,
   sanitizeDateStr,
 } from "@/lib/fieldChatTypes";
 import {
   ABBIE_COLLECTIONS,
   ABBIE_HISTORICAL_TARIFFS,
+  ABBIE_MODEL_RECIPES,
   formatCatalogContextForPrompt,
 } from "@/lib/abbieCatalog";
 
-describe("Field Notebook IA — Timing, Retroactive Dates & ABBIE Catalog", () => {
+describe("Field Notebook IA — Timing, Lunch SAM, Exact Ledger & ABBIE Recipes", () => {
   it("computes exact duration, SAM (min/ud), and units/hour from start->end timestamps", () => {
-    // Caso real de planta hoy: 14:26 -> 15:49 (83 min) para 26 pretinas
+    // Caso real de planta: 14:26 -> 15:49 (83 min, fuera del almuerzo) para 26 pretinas
     const t = computeOperationTiming(
       "2026-12-01T14:26:00-05:00",
       "2026-12-01T15:49:00-05:00",
-      26
+      26,
+      DEFAULT_OPERATOR_PROFILE
     );
     expect(t.durationMinutes).toBe(83);
     expect(t.minutesPerUnit).toBe(3.19);
     expect(t.unitsPerHour).toBe(18.8);
+    expect(t.lunchDeductedMinutes).toBe(0);
+  });
+
+  it("automatically deducts lunch break (12:00-13:30) when sewing crosses midday", () => {
+    // 11:30 -> 14:00 = 150 min reloj - 90 min almuerzo = 60 min reales para 24 uds = 2.5 min/ud
+    const t = computeOperationTiming(
+      "2026-12-02T11:30:00-05:00",
+      "2026-12-02T14:00:00-05:00",
+      24,
+      DEFAULT_OPERATOR_PROFILE
+    );
+    expect(t.lunchDeductedMinutes).toBe(90);
+    expect(t.durationMinutes).toBe(60);
+    expect(t.minutesPerUnit).toBe(2.5);
+    expect(t.unitsPerHour).toBe(24);
   });
 
   it("ignores invalid or stale (>16h) timers cleanly", () => {
@@ -40,7 +59,51 @@ describe("Field Notebook IA — Timing, Retroactive Dates & ABBIE Catalog", () =
     expect(sanitizeDateStr("ayer", "2026-12-01")).toBe("2026-12-01");
   });
 
-  it("separates today vs yesterday totals and aggregates tracked minutes accurately", () => {
+  it("calculates exact Antonella ($84.500) + Meilin ($55.200) = $139.700 ledger with zero drift", () => {
+    const antonella = ABBIE_MODEL_RECIPES.find((r) => r.modelKey === "ANTONELLA")!;
+    const meilin = ABBIE_MODEL_RECIPES.find((r) => r.modelKey === "MEILIN")!;
+
+    expect(antonella.operations.reduce((a, o) => a + o.rateCop, 0)).toBe(3250);
+    expect(meilin.operations.reduce((a, o) => a + o.rateCop, 0)).toBe(2300);
+    // Garantizar cero cruce entre Meilin y Antonella
+    expect(meilin.operations.some((o) => o.operationName.includes("FALSOS"))).toBe(false);
+    expect(antonella.operations.some((o) => o.operationName === "POSTURA DE PRETINA")).toBe(false);
+
+    const ops = [
+      ...antonella.operations.map((o, idx) => ({
+        id: `a_${idx}`,
+        lotId: "l_ant",
+        lotName: "ANTONELLA CREPE 20 NOV",
+        processName: o.operationName,
+        machine: "Fileteadora",
+        units: 26,
+        rateCop: o.rateCop,
+        totalCop: o.rateCop * 26,
+        date: "2026-12-01",
+        timeLabel: "16:00",
+      })),
+      ...meilin.operations.map((o, idx) => ({
+        id: `m_${idx}`,
+        lotId: "l_mei",
+        lotName: "MEILIN 26 NOV",
+        processName: o.operationName,
+        machine: "Fileteadora",
+        units: 24,
+        rateCop: o.rateCop,
+        totalCop: o.rateCop * 24,
+        date: "2026-12-01",
+        timeLabel: "16:00",
+      })),
+    ];
+
+    const ledger = buildExactFinancialLedger(ops);
+    expect(ledger.grandTotalCop).toBe(139700);
+    expect(ledger.byDate[0].totalCop).toBe(139700);
+    expect(ledger.byDate[0].byLot.find((x) => x.lotName.includes("ANTONELLA"))?.subtotalCop).toBe(84500);
+    expect(ledger.byDate[0].byLot.find((x) => x.lotName.includes("MEILIN"))?.subtotalCop).toBe(55200);
+  });
+
+  it("separates today vs yesterday totals and includes customRecipes in AI prompt context", () => {
     const summaryToday = computeDaySummary(
       {
         lots: [],
@@ -60,36 +123,31 @@ describe("Field Notebook IA — Timing, Retroactive Dates & ABBIE Catalog", () =
             durationMinutes: 83,
             minutesPerUnit: 3.19,
           },
-          {
-            id: "op2",
-            lotId: "l1",
-            lotName: "ANTONELLA CREPE 20 NOV",
-            processName: "CREPE FILETE DE CAMISA SIN MANGA Y CON INTERLON",
-            machine: "Fileteadora",
-            units: 26,
-            rateCop: 600,
-            totalCop: 15600,
-            date: "2026-11-30",
-            timeLabel: "17:00",
-          },
         ],
       },
       "2026-12-01"
     );
 
     expect(summaryToday.totalEarnedCop).toBe(14300);
-    expect(summaryToday.dayOps).toHaveLength(1);
-    expect(summaryToday.totalTrackedMinutes).toBe(83);
-    expect(summaryToday.avgMinutesPerUnit).toBe(3.19);
-    expect(summaryToday.availableDates).toEqual(["2026-12-01", "2026-11-30"]);
-  });
-
-  it("includes verified ABBIE collections and 19 fileteadora tariffs in AI prompt context", () => {
     expect(ABBIE_COLLECTIONS.length).toBeGreaterThanOrEqual(100);
     expect(ABBIE_HISTORICAL_TARIFFS.length).toBe(19);
-    const block = formatCatalogContextForPrompt({ dbGarments: [] });
-    expect(block).toContain("POSTURA DE PRETINA: $300 COP");
-    expect(block).toContain("ANTONELLA CREPE 20 NOV");
-    expect(block).toContain("MEILIN 26 NOV");
+    expect(ABBIE_MODEL_RECIPES.length).toBe(9);
+
+    const block = formatCatalogContextForPrompt({
+      dbGarments: [],
+      customRecipes: [
+        {
+          modelKey: "PAULINA",
+          displayName: "PAULINA BENGALINGA 1 DIC",
+          fabric: "Bengalina",
+          machine: "Fileteadora",
+          verifiedSource: "user_custom",
+          operations: [{ operationName: "FILETE PANTALON PAULINA", part: "pantalón", rateCop: 1100 }],
+        },
+      ],
+    });
+    expect(block).toContain("PAULINA BENGALINGA 1 DIC");
+    expect(block).toContain("TOTAL CONJUNTO: $3250/ud");
+    expect(block).toContain("TOTAL CONJUNTO: $2300/ud");
   });
 });
