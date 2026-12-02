@@ -4,8 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatCop } from "@/lib/cop";
 import {
   computeDaySummary,
+  computeOperationTiming,
   getColombiaDateStr,
   getColombiaTimeLabel,
+  sanitizeDateStr,
+  type ActiveOperationTimer,
   type AppliedActionSummary,
   type FieldChatMessage,
   type FieldLot,
@@ -28,6 +31,7 @@ const DEFAULT_STATE: FieldNotebookState = {
   operations: [],
   novelties: [],
   messages: [],
+  activeTimers: [],
   primaryMachine: "Fileteadora",
 };
 
@@ -46,6 +50,7 @@ function loadChatState(storageKey: string): FieldNotebookState {
       operations: Array.isArray(parsed.operations) ? parsed.operations : [],
       novelties: Array.isArray(parsed.novelties) ? parsed.novelties : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+      activeTimers: Array.isArray(parsed.activeTimers) ? parsed.activeTimers : [],
       primaryMachine:
         typeof parsed.primaryMachine === "string" && parsed.primaryMachine
           ? parsed.primaryMachine
@@ -111,6 +116,7 @@ function applyActionsToState(
   const lots = [...prev.lots];
   const operations = [...prev.operations];
   const novelties = [...prev.novelties];
+  const activeTimers: ActiveOperationTimer[] = [...(prev.activeTimers ?? [])];
   const summaries: AppliedActionSummary[] = [];
 
   for (const act of actions) {
@@ -118,8 +124,9 @@ function applyActionsToState(
 
     if (act.type === "OPEN_LOT") {
       const name = String(act.name || "Corte sin nombre").trim();
+      const targetDate = sanitizeDateStr(act.date, ctx.todayDate);
       const existing = findMatchingLot(lots, undefined, name);
-      if (existing && existing.status !== "terminado" && existing.createdDate === ctx.todayDate) {
+      if (existing && existing.status !== "terminado" && existing.createdDate === targetDate) {
         // Actualizar lote existente del mismo día en lugar de duplicar
         const idx = lots.findIndex((l) => l.id === existing.id);
         const updated: FieldLot = {
@@ -213,9 +220,56 @@ function applyActionsToState(
       continue;
     }
 
+    if (act.type === "START_OPERATION") {
+      const lot = findMatchingLot(lots, act.lotId, act.lotName);
+      const lotName = lot?.name || (act.lotName || "Corte en proceso").trim();
+      const processName = (act.processName || "Proceso de costura").trim();
+      const machine = (act.machine || prev.primaryMachine || "Fileteadora").trim();
+      const startedAt = act.startedAt || new Date().toISOString();
+
+      // Reemplazar timer duplicado si ya había uno igual corriendo
+      const existingIdx = activeTimers.findIndex(
+        (t) =>
+          t.lotName.toLowerCase() === lotName.toLowerCase() &&
+          t.processName.toLowerCase() === processName.toLowerCase()
+      );
+      const timer: ActiveOperationTimer = {
+        id: makeId("tmr"),
+        lotId: lot?.id,
+        lotName,
+        processName,
+        machine,
+        startedAt,
+        startedTimeLabel: ctx.timeLabel,
+        date: ctx.todayDate,
+        expectedUnits:
+          typeof act.expectedUnits === "number" && act.expectedUnits > 0
+            ? Math.round(act.expectedUnits)
+            : lot?.quantity ?? null,
+      };
+      if (existingIdx >= 0) {
+        activeTimers[existingIdx] = timer;
+      } else {
+        activeTimers.unshift(timer);
+      }
+
+      summaries.push({
+        type: "START_OPERATION",
+        lotId: lot?.id,
+        label: `⏱️ Iniciado: ${processName} (${machine})`,
+        detail: `${lotName} · Hora inicio: ${ctx.timeLabel}${
+          timer.expectedUnits ? ` · ~${timer.expectedUnits} uds` : ""
+        }`,
+      });
+      continue;
+    }
+
     if (act.type === "LOG_OPERATION") {
       const units = Math.round(Number(act.units) || 0);
       if (units <= 0) continue;
+
+      const opDate = sanitizeDateStr(act.date, ctx.todayDate);
+      const completedAt = new Date().toISOString();
 
       let lot = findMatchingLot(lots, act.lotId, act.lotName);
       if (!lot) {
@@ -223,7 +277,7 @@ function applyActionsToState(
           id: makeId("lot"),
           name: (act.lotName || "Corte en proceso").trim(),
           garmentType: (act.lotName || "Prenda").split(" ")[0],
-          size: "Por definir",
+          size: "Talla única",
           color: "Por definir",
           fabric: "Por definir",
           quantity: units,
@@ -231,12 +285,40 @@ function applyActionsToState(
           status: "en_mi_mesa",
           currentStation: act.machine || prev.primaryMachine,
           photo: ctx.attachedPhoto,
-          createdDate: ctx.todayDate,
-          updatedAt: new Date().toISOString(),
+          createdDate: opDate,
+          updatedAt: completedAt,
         };
         lots.unshift(lot);
       }
 
+      const processName = (act.processName || "Proceso de costura").trim();
+      const machine = (act.machine || prev.primaryMachine || "Fileteadora").trim();
+
+      // Si es de hoy, buscar si había un cronómetro activo para este proceso y cerrarlo con tiempo real exacto
+      let matchedTimerIdx = -1;
+      if (opDate === ctx.todayDate && activeTimers.length > 0) {
+        const procLower = processName.toLowerCase();
+        const lotLower = lot.name.toLowerCase();
+        matchedTimerIdx = activeTimers.findIndex(
+          (t) =>
+            (t.lotId && t.lotId === lot!.id) ||
+            t.lotName.toLowerCase().includes(lotLower) ||
+            lotLower.includes(t.lotName.toLowerCase()) ||
+            t.processName.toLowerCase().includes(procLower) ||
+            procLower.includes(t.processName.toLowerCase())
+        );
+        if (matchedTimerIdx === -1 && activeTimers.length === 1 && activeTimers[0].date === ctx.todayDate) {
+          matchedTimerIdx = 0;
+        }
+      }
+
+      let startedAt: string | null = null;
+      if (matchedTimerIdx >= 0) {
+        startedAt = activeTimers[matchedTimerIdx].startedAt;
+        activeTimers.splice(matchedTimerIdx, 1);
+      }
+
+      const timing = computeOperationTiming(startedAt, completedAt, units);
       const rateCop = typeof act.rateCop === "number" && act.rateCop > 0 ? Math.round(act.rateCop) : null;
       const totalCop = rateCop !== null ? Math.round(rateCop * units) : 0;
 
@@ -244,13 +326,18 @@ function applyActionsToState(
         id: makeId("op"),
         lotId: lot.id,
         lotName: lot.name,
-        processName: (act.processName || "Proceso de costura").trim(),
-        machine: (act.machine || prev.primaryMachine || "Fileteadora").trim(),
+        processName,
+        machine,
         units,
         rateCop,
         totalCop,
-        date: ctx.todayDate,
+        date: opDate,
         timeLabel: ctx.timeLabel,
+        startedAt,
+        completedAt,
+        durationMinutes: timing.durationMinutes,
+        minutesPerUnit: timing.minutesPerUnit,
+        unitsPerHour: timing.unitsPerHour,
         photo: ctx.attachedPhoto,
         note: act.note,
       };
@@ -261,6 +348,12 @@ function applyActionsToState(
           ? `Supera la cantidad confirmada del bulto (${lot.quantity} uds)`
           : undefined;
 
+      const timingTag =
+        timing.durationMinutes && timing.minutesPerUnit
+          ? ` · ⏱️ ${timing.durationMinutes} min (${timing.minutesPerUnit} min/ud)`
+          : "";
+      const dateTag = opDate !== ctx.todayDate ? ` · 📅 ${opDate}` : "";
+
       summaries.push({
         type: "LOG_OPERATION",
         operationId: newOp.id,
@@ -268,7 +361,7 @@ function applyActionsToState(
         label: `🧵 ${newOp.processName} (${newOp.machine})`,
         detail: `${lot.name} · ${units} uds · ${
           rateCop !== null ? `${formatCop(rateCop)}/ud = ${formatCop(totalCop)}` : "Tarifa pendiente ⏳"
-        }`,
+        }${timingTag}${dateTag}`,
         amountCop: rateCop !== null ? totalCop : null,
         warning,
       });
@@ -337,27 +430,28 @@ function applyActionsToState(
 
     if (act.type === "LOG_NOVELTY") {
       const lot = findMatchingLot(lots, act.lotId, act.lotName);
+      const novDate = sanitizeDateStr(act.date, ctx.todayDate);
       const nov = {
         id: makeId("nov"),
         lotId: lot?.id ?? null,
-        lotName: lot?.name || act.lotName || "Novedad de planta",
+        lotName: lot?.name || act.lotName || "Nota de planta",
         description: (act.description || "Novedad reportada").trim(),
         affectedUnits: typeof act.affectedUnits === "number" ? Math.round(act.affectedUnits) : null,
-        date: ctx.todayDate,
+        date: novDate,
         timeLabel: ctx.timeLabel,
         photo: ctx.attachedPhoto,
       };
       novelties.unshift(nov);
       summaries.push({
         type: "LOG_NOVELTY",
-        label: `🚨 Novedad registrada`,
+        label: `📝 Nota / Novedad registrada`,
         detail: `${nov.lotName}: ${nov.description}${nov.affectedUnits ? ` (${nov.affectedUnits} uds)` : ""}`,
       });
     }
   }
 
   return {
-    nextState: { ...prev, lots, operations, novelties },
+    nextState: { ...prev, lots, operations, novelties, activeTimers },
     summaries,
   };
 }
@@ -425,7 +519,13 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const todayDate = getColombiaDateStr();
+  const [reportDate, setReportDate] = useState<string>(todayDate);
   const summary = useMemo(() => computeDaySummary(state, todayDate), [state, todayDate]);
+  const reportSummary = useMemo(
+    () => computeDaySummary(state, reportDate || todayDate),
+    [state, reportDate, todayDate]
+  );
+  const activeTimers = state.activeTimers ?? [];
   const selectedLot = useMemo(
     () => state.lots.find((l) => l.id === selectedLotId) ?? null,
     [state.lots, selectedLotId]
@@ -460,6 +560,9 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                 operations: Array.isArray(remote.operations) ? remote.operations : local.operations,
                 novelties: Array.isArray(remote.novelties) ? remote.novelties : local.novelties,
                 messages: Array.isArray(remote.messages) ? remote.messages : local.messages,
+                activeTimers: Array.isArray(remote.activeTimers)
+                  ? remote.activeTimers
+                  : local.activeTimers ?? [],
                 primaryMachine: remote.primaryMachine || local.primaryMachine,
               };
             }
@@ -610,6 +713,7 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
           lots: state.lots,
           operations: state.operations,
           novelties: state.novelties,
+          activeTimers: state.activeTimers ?? [],
           history: historySnapshot.slice(-14),
           requestReport: Boolean(opts.requestReport),
         }),
@@ -786,19 +890,29 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
   }
 
   function buildWhatsAppReportText(): string {
+    const activeDate = reportDate || todayDate;
+    const s = reportSummary;
     const lines: string[] = [
       `🧵 *REPORTE DE CAMPO — CORETEXTIL IA*`,
-      `📅 Fecha: ${todayDate} · Máquina: ${state.primaryMachine}`,
-      `💰 *TOTAL DEL DÍA:* ${formatCop(summary.totalEarnedCop)}`,
-      `🔢 *Procesos registrados:* ${summary.dayOps.length} (${summary.totalProcessUnits} uds en procesos)`,
-      "",
+      `📅 Fecha: ${activeDate} · Máquina: ${state.primaryMachine}`,
+      `💰 *TOTAL DEL DÍA:* ${formatCop(s.totalEarnedCop)}`,
+      `🔢 *Procesos registrados:* ${s.dayOps.length} (${s.totalProcessUnits} uds en procesos)`,
     ];
 
-    if (summary.groupedByLot.length === 0) {
-      lines.push("Sin operaciones registradas hoy.");
+    if (s.totalTrackedMinutes > 0) {
+      lines.push(
+        `⏱️ *Tiempo cronometrado:* ${s.totalTrackedMinutes} min${
+          s.avgMinutesPerUnit ? ` (ritmo prom. ${s.avgMinutesPerUnit} min/ud)` : ""
+        }`
+      );
+    }
+    lines.push("");
+
+    if (s.groupedByLot.length === 0) {
+      lines.push(`Sin operaciones registradas el ${activeDate}.`);
     } else {
       lines.push("📦 *DESGLOSE POR BULTO:*");
-      summary.groupedByLot.forEach((group, idx) => {
+      s.groupedByLot.forEach((group, idx) => {
         const meta = group.lot
           ? ` (${group.lot.size} · ${group.lot.color} · ${group.lot.fabric}${
               group.lot.quantity ? ` · ${group.lot.quantity} uds` : ""
@@ -810,21 +924,25 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
             op.rateCop !== null && op.rateCop > 0
               ? `${formatCop(op.rateCop)} = ${formatCop(op.totalCop)}`
               : "TARIFA PENDIENTE";
-          lines.push(`   • ${op.processName} (${op.machine}): ${op.units} uds × ${rateTxt}`);
+          const timeTxt =
+            op.durationMinutes && op.minutesPerUnit
+              ? ` · ⏱️ ${op.durationMinutes} min (${op.minutesPerUnit} min/ud)`
+              : "";
+          lines.push(`   • ${op.processName} (${op.machine}): ${op.units} uds × ${rateTxt}${timeTxt}`);
         });
         lines.push(`   Subtotal: ${formatCop(group.subtotalCop)}`);
       });
     }
 
-    if (summary.pendingRateOps.length > 0) {
+    if (s.pendingRateOps.length > 0) {
       lines.push(
-        `\n⚠️ *Pendiente definir tarifa en ${summary.pendingRateOps.length} proceso(s).*`
+        `\n⚠️ *Pendiente definir tarifa en ${s.pendingRateOps.length} proceso(s).*`
       );
     }
 
-    if (summary.dayNovelties.length > 0) {
-      lines.push("\n🚨 *NOVEDADES:*");
-      summary.dayNovelties.forEach((n) => {
+    if (s.dayNovelties.length > 0) {
+      lines.push("\n📝 *NOTAS Y NOVEDADES:*");
+      s.dayNovelties.forEach((n) => {
         lines.push(
           `• ${n.lotName}: ${n.description}${n.affectedUnits ? ` (${n.affectedUnits} uds)` : ""}`
         );
@@ -924,6 +1042,42 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
             </p>
           </div>
         </div>
+
+        {/* Cronómetros automáticos en curso (trazabilidad inicio → fin) */}
+        {activeTimers.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+              ⏱️ En curso (cronometrando automáticamente):
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {activeTimers.map((t) => (
+                <div
+                  key={t.id}
+                  className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-3 py-1.5 text-xs text-emerald-100"
+                >
+                  <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="font-bold">{t.processName}</span>
+                  <span className="text-[11px] text-emerald-300/90">
+                    · {t.lotName} · inició {t.startedTimeLabel}
+                  </span>
+                  <button
+                    type="button"
+                    title="Cancelar cronómetro"
+                    onClick={() =>
+                      setState((prev) => ({
+                        ...prev,
+                        activeTimers: (prev.activeTimers ?? []).filter((x) => x.id !== t.id),
+                      }))
+                    }
+                    className="ml-1 text-[10px] text-slate-400 hover:text-red-300"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Pastillas de Bultos Activos (toca para inspeccionar / cambiar estado) */}
         {state.lots.length > 0 && (
@@ -1367,7 +1521,7 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
                 <h3 className="text-lg font-extrabold text-slate-100">
-                  📊 Reporte del Día ({todayDate})
+                  📊 Reporte del Día ({reportDate})
                 </h3>
                 <p className="text-xs text-slate-400">
                   Cálculo exacto en pesos colombianos · Máquina: {state.primaryMachine}
@@ -1382,26 +1536,53 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
               </button>
             </div>
 
+            {summary.availableDates.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {summary.availableDates.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setReportDate(d)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                      reportDate === d
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                        : "border-slate-700 bg-slate-950 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {d === todayDate ? `Hoy (${d})` : d}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3 rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4">
               <div>
                 <p className="text-xs text-emerald-200/80">Total del día</p>
-                <p className="text-2xl font-black text-emerald-400">{formatCop(summary.totalEarnedCop)}</p>
+                <p className="text-2xl font-black text-emerald-400">{formatCop(reportSummary.totalEarnedCop)}</p>
               </div>
               <div>
                 <p className="text-xs text-cyan-200/80">Procesos / Unidades</p>
                 <p className="text-2xl font-black text-cyan-300">
-                  {summary.dayOps.length}{" "}
-                  <span className="text-xs font-normal text-slate-300">({summary.totalProcessUnits} uds)</span>
+                  {reportSummary.dayOps.length}{" "}
+                  <span className="text-xs font-normal text-slate-300">({reportSummary.totalProcessUnits} uds)</span>
                 </p>
               </div>
+              {reportSummary.totalTrackedMinutes > 0 && (
+                <div className="col-span-2 border-t border-emerald-500/20 pt-2 text-xs text-emerald-200">
+                  ⏱️ Tiempo cronometrado: <strong>{reportSummary.totalTrackedMinutes} min</strong>
+                  {reportSummary.avgMinutesPerUnit ? (
+                    <> · Ritmo real: <strong>{reportSummary.avgMinutesPerUnit} min/ud</strong></>
+                  ) : null}
+                </div>
+              )}
             </div>
 
-            {summary.pendingRateOps.length > 0 && (
+            {reportSummary.pendingRateOps.length > 0 && (
               <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs">
                 <p className="font-bold text-amber-300">
-                  ⚠️ Faltan {summary.pendingRateOps.length} tarifa(s) para completar tu cuenta:
+                  ⚠️ Faltan {reportSummary.pendingRateOps.length} tarifa(s) para completar tu cuenta:
                 </p>
-                {summary.pendingRateOps.map((op) => (
+                {reportSummary.pendingRateOps.map((op) => (
                   <div key={op.id} className="flex items-center justify-between gap-2">
                     <span className="text-amber-100">
                       • {op.lotName} — {op.processName} ({op.units} uds)
@@ -1425,12 +1606,12 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
             )}
 
             <div className="space-y-3">
-              {summary.groupedByLot.length === 0 ? (
+              {reportSummary.groupedByLot.length === 0 ? (
                 <p className="py-4 text-center text-xs text-slate-500">
-                  Aún no hay operaciones registradas hoy. Cuéntame en el chat qué estás cosiendo.
+                  Aún no hay operaciones registradas el {reportDate}. Cuéntame en el chat qué estás cosiendo.
                 </p>
               ) : (
-                summary.groupedByLot.map((group) => (
+                reportSummary.groupedByLot.map((group) => (
                   <div
                     key={group.lotId}
                     className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
@@ -1448,9 +1629,14 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                       </p>
                     )}
                     {group.ops.map((op) => (
-                      <div key={op.id} className="flex items-center justify-between text-[11.5px] text-slate-300">
+                      <div key={op.id} className="flex items-center justify-between gap-2 text-[11.5px] text-slate-300">
                         <span>
                           • {op.processName} ({op.machine}) × {op.units}
+                          {op.durationMinutes ? (
+                            <span className="ml-1 text-[10px] text-cyan-400">
+                              · ⏱️ {op.durationMinutes}m{op.minutesPerUnit ? ` (${op.minutesPerUnit}m/u)` : ""}
+                            </span>
+                          ) : null}
                         </span>
                         <span className={op.rateCop ? "text-emerald-300 font-semibold" : "text-amber-300"}>
                           {op.rateCop ? `${formatCop(op.rateCop)} = ${formatCop(op.totalCop)}` : "Pendiente"}
