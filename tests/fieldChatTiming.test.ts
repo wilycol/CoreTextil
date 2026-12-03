@@ -12,6 +12,8 @@ import {
   ABBIE_HISTORICAL_TARIFFS,
   ABBIE_MODEL_RECIPES,
   formatCatalogContextForPrompt,
+  formatRecipesSummaryText,
+  mergeModelRecipes,
 } from "@/lib/abbieCatalog";
 
 describe("Field Notebook IA — Timing, Lunch SAM, Exact Ledger & ABBIE Recipes", () => {
@@ -149,5 +151,63 @@ describe("Field Notebook IA — Timing, Lunch SAM, Exact Ledger & ABBIE Recipes"
     expect(block).toContain("PAULINA BENGALINGA 1 DIC");
     expect(block).toContain("TOTAL CONJUNTO: $3250/ud");
     expect(block).toContain("TOTAL CONJUNTO: $2300/ud");
+  });
+
+  it("merges built-in ABBIE set prices with personal custom recipes and ranks descending", () => {
+    const baseMerged = mergeModelRecipes();
+    expect(baseMerged[0].modelKey).toBe("ANTONELLA");
+    expect(baseMerged[0].totalSetCop).toBe(3250);
+    expect(baseMerged[0].partTotals).toEqual([
+      { part: "blusa", subtotalCop: 1450, opCount: 3 },
+      { part: "pantalón", subtotalCop: 1800, opCount: 2 },
+    ]);
+    expect(baseMerged.find((r) => r.modelKey === "FRANCIA")?.totalSetCop).toBe(3100);
+    expect(baseMerged.find((r) => r.modelKey === "MAYA")?.totalSetCop).toBe(1500);
+
+    // Personal override on ALLEGRA + brand-new PAULINA
+    const withPersonal = mergeModelRecipes([
+      {
+        modelKey: "ALLEGRA",
+        displayName: "ALLEGRA COMPLETO PERSONAL",
+        fabric: "Burda",
+        machine: "Fileteadora",
+        verifiedSource: "user_custom",
+        operations: [
+          { operationName: "FILETE CAMISA", part: "camisa", rateCop: 1000 },
+          { operationName: "FILETE PANTALON", part: "pantalón", rateCop: 1300 },
+        ],
+      },
+      {
+        modelKey: "PAULINA",
+        displayName: "PAULINA BENGALINA",
+        fabric: "Bengalina",
+        machine: "Fileteadora",
+        verifiedSource: "user_custom",
+        operations: [
+          { operationName: "BLUSA PAULINA", part: "blusa", rateCop: 1500 },
+          { operationName: "PANTALON PAULINA", part: "pantalón", rateCop: 2000 },
+        ],
+      },
+    ]);
+
+    expect(withPersonal[0].modelKey).toBe("PAULINA");
+    expect(withPersonal[0].totalSetCop).toBe(3500);
+    expect(withPersonal.find((r) => r.modelKey === "ALLEGRA")?.totalSetCop).toBe(2300);
+
+    const summaryTxt = formatRecipesSummaryText(
+      [
+        {
+          modelKey: "PAULINA",
+          displayName: "PAULINA BENGALINA",
+          fabric: "Bengalina",
+          machine: "Fileteadora",
+          verifiedSource: "user_custom",
+          operations: [{ operationName: "CONJUNTO PAULINA", part: "conjunto", rateCop: 3500 }],
+        },
+      ],
+      "Fileteadora"
+    );
+    expect(summaryTxt).toContain("PAULINA BENGALINA");
+    expect(summaryTxt).toContain("MAYA");
   });
 });

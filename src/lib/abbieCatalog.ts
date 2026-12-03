@@ -1128,6 +1128,90 @@ export const ABBIE_MODEL_RECIPES: AbbieModelRecipe[] = [
   },
 ];
 
+export interface ModelPartSubtotal {
+  part: string;
+  subtotalCop: number;
+  opCount: number;
+}
+
+export interface EnrichedModelRecipe extends AbbieModelRecipe {
+  totalSetCop: number;
+  partTotals: ModelPartSubtotal[];
+}
+
+/**
+ * Fusiona las recetas personalizadas del operario (experiencia personal en taller)
+ * con las recetas verificadas de ABBIE. Si el operario edita o actualiza un modelo
+ * existente (mismo modelKey), prevalece su versión personal.
+ * Calcula totales exactos por prenda y por conjunto en código puro (0% error aritmético).
+ */
+export function mergeModelRecipes(
+  customRecipes: AbbieModelRecipe[] = [],
+  baseRecipes: AbbieModelRecipe[] = ABBIE_MODEL_RECIPES
+): EnrichedModelRecipe[] {
+  const byKey = new Map<string, AbbieModelRecipe>();
+
+  for (const r of baseRecipes) {
+    const key = r.modelKey.trim().toUpperCase();
+    if (key) byKey.set(key, r);
+  }
+  for (const r of customRecipes) {
+    const key = (r.modelKey || r.displayName || "").trim().toUpperCase();
+    if (key && Array.isArray(r.operations) && r.operations.length > 0) {
+      byKey.set(key, { ...r, modelKey: key });
+    }
+  }
+
+  const enriched: EnrichedModelRecipe[] = Array.from(byKey.values()).map((r) => {
+    const partMap = new Map<string, ModelPartSubtotal>();
+    let totalSetCop = 0;
+
+    for (const op of r.operations) {
+      const rate = Math.max(0, Math.round(Number(op.rateCop) || 0));
+      totalSetCop += rate;
+      const partKey = (op.part || "conjunto").trim().toLowerCase();
+      const prev = partMap.get(partKey);
+      if (prev) {
+        prev.subtotalCop += rate;
+        prev.opCount += 1;
+      } else {
+        partMap.set(partKey, { part: partKey, subtotalCop: rate, opCount: 1 });
+      }
+    }
+
+    return {
+      ...r,
+      totalSetCop,
+      partTotals: Array.from(partMap.values()),
+    };
+  });
+
+  enriched.sort((a, b) => b.totalSetCop - a.totalSetCop || a.displayName.localeCompare(b.displayName));
+  return enriched;
+}
+
+export function formatRecipesSummaryText(
+  customRecipes: AbbieModelRecipe[] = [],
+  machineLabel = "Fileteadora"
+): string {
+  const merged = mergeModelRecipes(customRecipes);
+  const lines: string[] = [
+    `📚 *PRECIOS TOTALES POR CONJUNTO — ${machineLabel.toUpperCase()}*`,
+    `(Base verificada ABBIE + experiencia personal)`,
+    "",
+  ];
+  merged.forEach((r, idx) => {
+    const partsTxt = r.partTotals
+      .map((p) => `${p.part.charAt(0).toUpperCase() + p.part.slice(1)} $${p.subtotalCop.toLocaleString("es-CO")}`)
+      .join(" + ");
+    const tag = r.verifiedSource === "user_custom" ? " ⭐ Personal" : "";
+    lines.push(
+      `${idx + 1}. *${r.displayName}* (${r.fabric})${tag} → *$${r.totalSetCop.toLocaleString("es-CO")} COP/ud* (${partsTxt})`
+    );
+  });
+  return lines.join("\n");
+}
+
 export function formatCatalogContextForPrompt(params: {
   dbGarments: DbGarmentCatalogEntry[];
   abbieCollections?: AbbieCollectionItem[];
@@ -1139,21 +1223,23 @@ export function formatCatalogContextForPrompt(params: {
   const dbGarments = params.dbGarments ?? [];
   const customRecipes = params.customRecipes ?? [];
 
-  const allRecipes: AbbieModelRecipe[] = [...customRecipes, ...ABBIE_MODEL_RECIPES];
+  const allRecipes = mergeModelRecipes(customRecipes);
 
   const lines: string[] = [
     "CATÁLOGO OFICIAL DE RECETAS POR CONJUNTO ABBIE Y TARIFAS VERIFICADAS:",
-    "REGLA ESTRICTA DE RECETAS: NUNCA mezcles operaciones de un modelo en otro (ej. NO pongas POSTURA DE FALSOS MANGA en Meilin ni POSTURA DE PRETINA $300 en Antonella). Cuando el operario diga 'pantalón completo', 'blusa completa', 'chaqueta completa' o 'conjunto completo' de un modelo que tenga receta aquí abajo, muéstrale EXACTAMENTE las operaciones de esa prenda para su máquina con sus tarifas y el total ponderado por unidad y por lote. Si llega un conjunto NUEVO sin receta abajo (ej. Paulina Bengalina, Olivia, Adhela, Penélope, etc.), pídele las operaciones/precios que le dieron en ABBIE y guárdalas con SAVE_CUSTOM_RECIPE para recordarlo siempre.",
+    "REGLA ESTRICTA DE RECETAS: NUNCA mezcles operaciones de un modelo en otro (ej. NO pongas POSTURA DE FALSOS MANGA en Meilin ni POSTURA DE PRETINA $300 en Antonella). Cuando el operario pida los precios por conjunto o diga 'pantalón completo', 'blusa completa', 'chaqueta completa' o 'conjunto completo' de un modelo que tenga receta aquí abajo, cita EXACTAMENTE las cifras ya sumadas aquí (CERO aritmética mental). Si llega un conjunto NUEVO sin receta abajo (ej. Paulina Bengalina, Olivia, Adhela, Penélope, etc.), pídele las operaciones/precios que le dieron en ABBIE y guárdalas con SAVE_CUSTOM_RECIPE para recordarlo siempre.",
   ];
 
-  lines.push("\n1) RECETAS CERRADAS POR CONJUNTO (MAQUINA FILETEADORA):");
+  lines.push("\n1) RECETAS CERRADAS POR CONJUNTO (RANKING POR PRECIO TOTAL EN FILETEADORA — BASE + EXPERIENCIA PERSONAL):");
   for (const r of allRecipes) {
-    const totalSet = r.operations.reduce((acc, o) => acc + Math.round(o.rateCop), 0);
+    const partsStr = r.partTotals
+      .map((p) => `${p.part}: $${p.subtotalCop.toLocaleString("es-CO")}`)
+      .join(" + ");
     const opsStr = r.operations
       .map((o) => `[${o.part}] ${o.operationName} ($${o.rateCop})`)
       .join(" + ");
     lines.push(
-      `   * ${r.displayName} (${r.fabric} · ${r.verifiedSource}) → TOTAL CONJUNTO: $${totalSet}/ud | ${opsStr}${r.notes ? ` | ${r.notes}` : ""}`
+      `   * ${r.displayName} (${r.fabric} · ${r.verifiedSource}) → TOTAL CONJUNTO: $${r.totalSetCop}/ud (${partsStr}) | ${opsStr}${r.notes ? ` | ${r.notes}` : ""}`
     );
   }
 

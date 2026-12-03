@@ -2,6 +2,7 @@ import { getApiUser, ok, fail } from "@/lib/api/http";
 import { createClient } from "@/lib/supabase/server";
 import {
   formatCatalogContextForPrompt,
+  formatRecipesSummaryText,
   type AbbieModelRecipe,
   type DbGarmentCatalogEntry,
 } from "@/lib/abbieCatalog";
@@ -251,41 +252,72 @@ async function loadOperatorGarmentCatalog(): Promise<DbGarmentCatalogEntry[]> {
   }
 }
 
+interface GeminiCandidate {
+  model: string;
+  thinkingLevel?: "minimal" | "low";
+}
+
 async function callGeminiMultimodal(
   apiKey: string,
-  parts: Array<Record<string, unknown>>
+  parts: Array<Record<string, unknown>>,
+  hasMedia: boolean
 ): Promise<{ rawText: string; modelUsed: string }> {
-  // Modelos Gemini 3.x verificados en vivo (gemini-2.5-flash fue descontinuado para cuentas nuevas)
-  const candidates = [
-    "gemini-3.5-flash-lite",
-    "gemini-3-flash-preview",
-    "gemini-3.1-flash-lite",
-    "gemini-3.5-flash",
-    "gemini-flash-latest",
+  // Ordenados por menor latencia y mayor disponibilidad verificada en vivo,
+  // con presupuesto estricto por intento y global para JAMÁS caer en 504 de Vercel.
+  const candidates: GeminiCandidate[] = [
+    { model: "gemini-flash-lite-latest", thinkingLevel: "minimal" },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "minimal" },
+    { model: "gemini-3-flash-preview", thinkingLevel: "minimal" },
+    { model: "gemini-3.5-flash", thinkingLevel: "low" },
+    { model: "gemini-3.8-flash", thinkingLevel: "low" },
+    { model: "gemini-flash-latest" },
   ];
+
+  const startedAt = Date.now();
+  const totalBudgetMs = 42_000;
+  const perAttemptMaxMs = hasMedia ? 18_000 : 11_000;
 
   let lastError = "No se pudo conectar con Gemini.";
 
-  for (const model of candidates) {
+  for (const candidate of candidates) {
+    const remainingMs = totalBudgetMs - (Date.now() - startedAt);
+    if (remainingMs < 3_500) {
+      lastError = "La IA tardó demasiado por alta demanda. Intenta de nuevo en unos segundos.";
+      break;
+    }
+
+    const attemptTimeoutMs = Math.min(perAttemptMaxMs, remainingMs - 1_000);
+
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${candidate.model}:generateContent?key=${apiKey}`;
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+      };
+      if (candidate.thinkingLevel) {
+        generationConfig.thinkingConfig = { thinkingLevel: candidate.thinkingLevel };
+      }
+
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(attemptTimeoutMs),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
           contents: [{ role: "user", parts }],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: "application/json",
-          },
+          generationConfig,
         }),
       });
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => "");
-        lastError = `Gemini (${model}) ${res.status}: ${errBody.slice(0, 220)}`;
-        if (res.status === 404 || res.status === 429 || res.status >= 500) {
+        lastError = `Gemini (${candidate.model}) ${res.status}: ${errBody.slice(0, 220)}`;
+        if (
+          res.status === 400 ||
+          res.status === 404 ||
+          res.status === 429 ||
+          res.status >= 500
+        ) {
           continue;
         }
         throw new Error(lastError);
@@ -298,15 +330,30 @@ async function callGeminiMultimodal(
           .join("") ?? "";
 
       if (rawText.trim()) {
-        return { rawText, modelUsed: model };
+        return { rawText, modelUsed: candidate.model };
       }
-      lastError = `Respuesta vacía de ${model}`;
+      lastError = `Respuesta vacía de ${candidate.model}`;
     } catch (e: unknown) {
+      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
+        lastError = `Tiempo de espera agotado con ${candidate.model}`;
+        continue;
+      }
       lastError = e instanceof Error ? e.message : String(e);
     }
   }
 
   throw new Error(lastError);
+}
+
+function isSetPriceListQuery(text: string): boolean {
+  const norm = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  return (
+    /(precio|tarifa|cuanto vale|cuanto pagan|lista)/.test(norm) &&
+    /(conjunto|conjuntos|receta|recetas|modelos|blusa.*pantalon|pantalon.*blusa)/.test(norm)
+  );
 }
 
 export async function POST(request: Request) {
@@ -433,8 +480,10 @@ export async function POST(request: Request) {
 
   parts.push({ text: `MENSAJE ACTUAL DEL OPERARIO:\n${userTurnText}` });
 
+  const hasMedia = Boolean(audioBase64 || imageBase64);
+
   try {
-    const { rawText, modelUsed } = await callGeminiMultimodal(apiKey, parts);
+    const { rawText, modelUsed } = await callGeminiMultimodal(apiKey, parts, hasMedia);
     let parsed: {
       transcript?: string | null;
       reply?: string;
@@ -449,7 +498,11 @@ export async function POST(request: Request) {
       if (!m) {
         parsed = { reply: rawText.slice(0, 600), actions: [], missingDataHints: [] };
       } else {
-        parsed = JSON.parse(m[0]);
+        try {
+          parsed = JSON.parse(m[0]);
+        } catch {
+          parsed = { reply: rawText.slice(0, 600), actions: [], missingDataHints: [] };
+        }
       }
     }
 
@@ -469,7 +522,21 @@ export async function POST(request: Request) {
       missingDataHints,
     });
   } catch (err: unknown) {
+    // Respaldo instantáneo si el operario pidió la lista de precios por conjunto durante un pico de demanda de Gemini
+    if (!hasMedia && text && isSetPriceListQuery(text)) {
+      return ok({
+        modelUsed: "local-catalog-fallback",
+        transcript: null,
+        reply: `${formatRecipesSummaryText(
+          customRecipes as AbbieModelRecipe[],
+          operatorMachine
+        )}\n\n💡 También puedes abrir el botón **📚 Conjuntos** arriba para consultar, agregar o editar conjuntos con tu experiencia personal al instante.`,
+        actions: [],
+        missingDataHints: [],
+      });
+    }
+
     const msg = err instanceof Error ? err.message : "Error procesando con IA.";
-    return fail(`No se pudo procesar tu mensaje con la IA: ${msg}`, 500);
+    return fail(`No se pudo procesar tu mensaje con la IA: ${msg}`, 503);
   }
 }

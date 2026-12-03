@@ -3,6 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatCop } from "@/lib/cop";
 import {
+  formatRecipesSummaryText,
+  mergeModelRecipes,
+  type AbbieModelRecipe,
+  type EnrichedModelRecipe,
+} from "@/lib/abbieCatalog";
+import {
   computeDaySummary,
   computeOperationTiming,
   DEFAULT_OPERATOR_PROFILE,
@@ -580,9 +586,20 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [lastFailedText, setLastFailedText] = useState<string | null>(null);
   const [selectedLotId, setSelectedLotId] = useState<string | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showRecipesModal, setShowRecipesModal] = useState(false);
+  const [expandedRecipeKey, setExpandedRecipeKey] = useState<string | null>(null);
+  const [copiedRecipes, setCopiedRecipes] = useState(false);
+  const [editingRecipe, setEditingRecipe] = useState<{
+    modelKey: string;
+    displayName: string;
+    fabric: string;
+    notes: string;
+    operations: Array<{ operationName: string; part: string; rateCop: string }>;
+  } | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
   const [copiedHistory, setCopiedHistory] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<"idle" | "synced" | "local_only">("idle");
@@ -600,6 +617,10 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
   const reportSummary = useMemo(
     () => computeDaySummary(state, reportDate || todayDate),
     [state, reportDate, todayDate]
+  );
+  const mergedRecipes: EnrichedModelRecipe[] = useMemo(
+    () => mergeModelRecipes((state.customRecipes ?? []) as AbbieModelRecipe[]),
+    [state.customRecipes]
   );
   const activeTimers = state.activeTimers ?? [];
   const persona: OperatorPersonaProfile = {
@@ -775,6 +796,7 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
     if (!cleanText && !opts.audioBase64 && !photoPayload && !opts.requestReport) return;
 
     setErrorBanner(null);
+    setLastFailedText(null);
     setSending(true);
     setInputText("");
     setPendingPhoto(null);
@@ -803,6 +825,12 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
     setState((prev) => ({ ...prev, messages: [...prev.messages, userMsg] }));
 
     try {
+      // Quitar fotos/imágenes base64 viejas del contexto histórico para no inflar el POST en 4G
+      const lightweightLots = state.lots.slice(0, 25).map((l) => ({ ...l, photo: undefined }));
+      const lightweightOps = state.operations.slice(0, 50).map((o) => ({ ...o, photo: undefined }));
+      const lightweightNovelties = state.novelties.slice(0, 20).map((n) => ({ ...n, photo: undefined }));
+      const lightweightHistory = historySnapshot.slice(-14).map((m) => ({ ...m, image: undefined }));
+
       const res = await fetch("/api/v1/ai/field-notebook", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -814,28 +842,54 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
           imageMimeType: photoPayload?.mimeType || undefined,
           operatorMachine: state.primaryMachine,
           todayDate: nowDate,
-          lots: state.lots,
-          operations: state.operations,
-          novelties: state.novelties,
+          lots: lightweightLots,
+          operations: lightweightOps,
+          novelties: lightweightNovelties,
           activeTimers: state.activeTimers ?? [],
           customRecipes: state.customRecipes ?? [],
           profile: persona,
-          history: historySnapshot.slice(-14),
+          history: lightweightHistory,
           requestReport: Boolean(opts.requestReport),
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok || !json?.ok) {
-        throw new Error(json?.error || `Error del servidor (${res.status})`);
+      const rawText = await res.text();
+      type FieldNotebookApiResponse = {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          transcript?: string | null;
+          reply: string;
+          actions: FieldNotebookAction[];
+          missingDataHints?: string[];
+        };
+      };
+      let json: FieldNotebookApiResponse | null = null;
+
+      try {
+        json = rawText ? (JSON.parse(rawText) as FieldNotebookApiResponse) : null;
+      } catch {
+        json = null;
       }
 
-      const data = json.data as {
-        transcript?: string | null;
-        reply: string;
-        actions: FieldNotebookAction[];
-        missingDataHints?: string[];
-      };
+      if (!res.ok || !json?.ok || !json.data) {
+        if (!json) {
+          if (res.status === 504 || res.status === 502 || /an error occurred/i.test(rawText)) {
+            throw new Error(
+              "La IA tardó demasiado en responder por alta demanda en este momento. Toca «Reintentar» en unos segundos."
+            );
+          }
+          if (res.status === 413) {
+            throw new Error(
+              "El mensaje o archivo adjunto pesó demasiado. Intenta con una foto o nota más corta."
+            );
+          }
+          throw new Error(`El servidor respondió sin formato válido (${res.status}). Intenta de nuevo.`);
+        }
+        throw new Error(json.error || `Error del servidor (${res.status})`);
+      }
+
+      const data = json.data;
 
       setState((prev) => {
         // Actualizar el mensaje del usuario con la transcripción real de su nota de voz
@@ -873,6 +927,9 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "No se pudo conectar con la IA.";
       setErrorBanner(errMsg);
+      if (cleanText && !opts.audioBase64 && !photoPayload) {
+        setLastFailedText(cleanText);
+      }
     } finally {
       setSending(false);
     }
@@ -1066,6 +1123,94 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
     setState((prev) => ({ ...prev, messages: [] }));
   }
 
+  function startNewRecipeDraft() {
+    setEditingRecipe({
+      modelKey: "",
+      displayName: "",
+      fabric: "Crepé",
+      notes: "",
+      operations: [
+        { operationName: "", part: "blusa", rateCop: "" },
+        { operationName: "", part: "pantalón", rateCop: "" },
+      ],
+    });
+  }
+
+  function startEditRecipeDraft(recipe: EnrichedModelRecipe) {
+    setEditingRecipe({
+      modelKey: recipe.modelKey,
+      displayName: recipe.displayName,
+      fabric: recipe.fabric,
+      notes: recipe.notes || "",
+      operations: recipe.operations.map((o) => ({
+        operationName: o.operationName,
+        part: o.part || "conjunto",
+        rateCop: String(Math.round(o.rateCop)),
+      })),
+    });
+  }
+
+  function saveEditingRecipe() {
+    if (!editingRecipe) return;
+    const displayName = editingRecipe.displayName.trim();
+    if (!displayName) return;
+
+    const validOps = editingRecipe.operations
+      .map((o) => ({
+        operationName: o.operationName.trim(),
+        part: (o.part || "conjunto").trim().toLowerCase(),
+        rateCop: Math.max(0, parseInt(o.rateCop.replace(/[^0-9]/g, ""), 10) || 0),
+      }))
+      .filter((o) => o.operationName && o.rateCop > 0);
+
+    if (validOps.length === 0) return;
+
+    const modelKey = (
+      editingRecipe.modelKey.trim() ||
+      displayName
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .split(/\s+/)[0] ||
+      displayName
+    )
+      .trim()
+      .toUpperCase();
+
+    const nextRecipe: CustomModelRecipe = {
+      modelKey,
+      displayName,
+      fabric: editingRecipe.fabric.trim() || "Por definir",
+      machine: state.primaryMachine || "Fileteadora",
+      verifiedSource: "user_custom",
+      operations: validOps,
+      notes: editingRecipe.notes.trim() || undefined,
+    };
+
+    setState((prev) => {
+      const existing = [...(prev.customRecipes ?? [])];
+      const idx = existing.findIndex((r) => r.modelKey.toUpperCase() === modelKey);
+      if (idx >= 0) {
+        existing[idx] = nextRecipe;
+      } else {
+        existing.unshift(nextRecipe);
+      }
+      return { ...prev, customRecipes: existing };
+    });
+
+    setExpandedRecipeKey(modelKey);
+    setEditingRecipe(null);
+  }
+
+  function removeCustomRecipe(modelKey: string) {
+    if (!confirm("¿Quitar tu versión personalizada de este conjunto?")) return;
+    setState((prev) => ({
+      ...prev,
+      customRecipes: (prev.customRecipes ?? []).filter(
+        (r) => r.modelKey.toUpperCase() !== modelKey.toUpperCase()
+      ),
+    }));
+  }
+
   return (
     <div className="space-y-4">
       {/* 1. BARRA SUPERIOR VIVA: DINERO HOY + MÁQUINA + BOTÓN REPORTE */}
@@ -1107,6 +1252,15 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => setShowRecipesModal(true)}
+              className="rounded-xl border border-cyan-500/40 bg-cyan-950/60 px-3 py-1.5 text-xs font-extrabold text-cyan-200 transition hover:bg-cyan-900"
+              title="Ver y alimentar tu lista personal de precios por conjunto"
+            >
+              📚 Conjuntos ({mergedRecipes.length})
+            </button>
 
             <button
               type="button"
@@ -1398,8 +1552,22 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
         </div>
 
         {errorBanner && (
-          <div className="border-t border-red-500/30 bg-red-950/50 px-4 py-2 text-xs text-red-200">
-            ⚠️ {errorBanner}
+          <div className="flex items-center justify-between gap-2 border-t border-red-500/30 bg-red-950/50 px-4 py-2 text-xs text-red-200">
+            <span>⚠️ {errorBanner}</span>
+            {lastFailedText && !sending && (
+              <button
+                type="button"
+                onClick={() => {
+                  const retryTxt = lastFailedText;
+                  setLastFailedText(null);
+                  setErrorBanner(null);
+                  void sendToAssistant({ text: retryTxt });
+                }}
+                className="shrink-0 rounded-lg border border-red-400/50 bg-red-900/70 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-800"
+              >
+                ↻ Reintentar
+              </button>
+            )}
           </div>
         )}
 
@@ -1941,6 +2109,337 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
             >
               ✅ Guardar y cerrar
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 7. MODAL TARIFARIO POR CONJUNTO (BASE ABBIE + EXPERIENCIA PERSONAL) */}
+      {showRecipesModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-cyan-500/40 bg-slate-900 p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-100">
+                  📚 Precios por Conjunto ({mergedRecipes.length})
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Base ABBIE + tu experiencia personal en {state.primaryMachine}. Se sincroniza con la nube y alimenta a {persona.assistantName}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRecipe(null);
+                  setShowRecipesModal(false);
+                }}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            {editingRecipe ? (
+              <div className="space-y-3 rounded-xl border border-cyan-500/30 bg-slate-950/90 p-3.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <p className="font-extrabold text-cyan-300">
+                    {editingRecipe.modelKey ? `✏️ Editar ${editingRecipe.displayName}` : "➕ Nuevo conjunto personal"}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setEditingRecipe(null)}
+                    className="text-[11px] text-slate-400 hover:text-white"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="font-bold text-slate-300">Nombre del conjunto</span>
+                    <input
+                      type="text"
+                      placeholder="Ej. PAULINA BENGALINA"
+                      value={editingRecipe.displayName}
+                      onChange={(e) =>
+                        setEditingRecipe((prev) => (prev ? { ...prev, displayName: e.target.value } : null))
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 focus:border-cyan-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-bold text-slate-300">Tela</span>
+                    <input
+                      type="text"
+                      placeholder="Ej. Crepé / Burda"
+                      value={editingRecipe.fabric}
+                      onChange={(e) =>
+                        setEditingRecipe((prev) => (prev ? { ...prev, fabric: e.target.value } : null))
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 focus:border-cyan-500 focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-300">Operaciones y tarifas (COP/ud)</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingRecipe((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                operations: [
+                                  ...prev.operations,
+                                  { operationName: "", part: "pantalón", rateCop: "" },
+                                ],
+                              }
+                            : null
+                        )
+                      }
+                      className="rounded-lg border border-cyan-500/40 px-2 py-0.5 text-[11px] font-bold text-cyan-300 hover:bg-cyan-950"
+                    >
+                      + Operación
+                    </button>
+                  </div>
+
+                  {editingRecipe.operations.map((op, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-1.5">
+                      <select
+                        value={op.part}
+                        onChange={(e) =>
+                          setEditingRecipe((prev) => {
+                            if (!prev) return null;
+                            const nextOps = [...prev.operations];
+                            nextOps[idx] = { ...nextOps[idx], part: e.target.value };
+                            return { ...prev, operations: nextOps };
+                          })
+                        }
+                        className="col-span-3 rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-1.5 text-[11px] text-cyan-200"
+                      >
+                        <option value="blusa">Blusa</option>
+                        <option value="pantalón">Pantalón</option>
+                        <option value="chaqueta">Chaqueta</option>
+                        <option value="chaleco">Chaleco</option>
+                        <option value="camisa">Camisa</option>
+                        <option value="enterizo">Enterizo</option>
+                        <option value="conjunto">Conjunto</option>
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Nombre operación"
+                        value={op.operationName}
+                        onChange={(e) =>
+                          setEditingRecipe((prev) => {
+                            if (!prev) return null;
+                            const nextOps = [...prev.operations];
+                            nextOps[idx] = { ...nextOps[idx], operationName: e.target.value };
+                            return { ...prev, operations: nextOps };
+                          })
+                        }
+                        className="col-span-5 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-slate-100"
+                      />
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        placeholder="$ COP"
+                        value={op.rateCop}
+                        onChange={(e) =>
+                          setEditingRecipe((prev) => {
+                            if (!prev) return null;
+                            const nextOps = [...prev.operations];
+                            nextOps[idx] = { ...nextOps[idx], rateCop: e.target.value };
+                            return { ...prev, operations: nextOps };
+                          })
+                        }
+                        className="col-span-3 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-emerald-300"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingRecipe((prev) => {
+                            if (!prev || prev.operations.length <= 1) return prev;
+                            return {
+                              ...prev,
+                              operations: prev.operations.filter((_, i) => i !== idx),
+                            };
+                          })
+                        }
+                        className="col-span-1 rounded-lg border border-red-500/30 text-[11px] text-red-300 hover:bg-red-950"
+                        title="Quitar fila"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="font-bold text-slate-300">Notas de taller (opcional)</span>
+                  <input
+                    type="text"
+                    placeholder="Ej. Lleva ribete en cuello o doble delantero..."
+                    value={editingRecipe.notes}
+                    onChange={(e) =>
+                      setEditingRecipe((prev) => (prev ? { ...prev, notes: e.target.value } : null))
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  />
+                </label>
+
+                <div className="flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-2">
+                  <span className="text-[11px] text-emerald-200">Total conjunto calculado:</span>
+                  <span className="text-sm font-black text-emerald-400">
+                    {formatCop(
+                      editingRecipe.operations.reduce(
+                        (acc, o) => acc + (parseInt(o.rateCop.replace(/[^0-9]/g, ""), 10) || 0),
+                        0
+                      )
+                    )}
+                    /ud
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={saveEditingRecipe}
+                  className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-black text-white hover:bg-emerald-500"
+                >
+                  💾 Guardar en mi lista personal
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={startNewRecipeDraft}
+                    className="rounded-xl bg-cyan-600 px-3 py-2 text-xs font-extrabold text-white shadow hover:bg-cyan-500"
+                  >
+                    ➕ Agregar conjunto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(
+                        formatRecipesSummaryText(
+                          (state.customRecipes ?? []) as AbbieModelRecipe[],
+                          state.primaryMachine
+                        )
+                      );
+                      setCopiedRecipes(true);
+                      setTimeout(() => setCopiedRecipes(false), 2000);
+                    }}
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-slate-200 hover:border-cyan-500"
+                  >
+                    {copiedRecipes ? "✅ ¡Lista copiada!" : "📋 Copiar lista"}
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {mergedRecipes.map((recipe, idx) => {
+                    const isExpanded = expandedRecipeKey === recipe.modelKey;
+                    const isCustom = recipe.verifiedSource === "user_custom";
+                    return (
+                      <div
+                        key={recipe.modelKey}
+                        className="rounded-xl border border-slate-800 bg-slate-950/90 p-3 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedRecipeKey(isExpanded ? null : recipe.modelKey)
+                          }
+                          className="flex w-full items-start justify-between gap-2 text-left"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-400">
+                                #{idx + 1}
+                              </span>
+                              <span className="font-extrabold text-slate-100">
+                                {recipe.displayName}
+                              </span>
+                              {isCustom && (
+                                <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                                  ⭐ Personal
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-400">
+                              {recipe.fabric} ·{" "}
+                              {recipe.partTotals
+                                .map(
+                                  (p) =>
+                                    `${p.part.charAt(0).toUpperCase() + p.part.slice(1)} ${formatCop(p.subtotalCop)}`
+                                )
+                                .join(" + ")}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <p className="text-sm font-black text-emerald-400">
+                              {formatCop(recipe.totalSetCop)}
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              {recipe.operations.length} op(s) {isExpanded ? "▲" : "▼"}
+                            </p>
+                          </div>
+                        </button>
+
+                        {isExpanded && (
+                          <div className="mt-2.5 space-y-2 border-t border-slate-800/80 pt-2.5">
+                            {recipe.operations.map((op, i) => (
+                              <div
+                                key={i}
+                                className="flex items-center justify-between gap-2 text-[11px] text-slate-300"
+                              >
+                                <span>
+                                  <span className="mr-1 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] uppercase text-cyan-300">
+                                    {op.part}
+                                  </span>
+                                  {op.operationName}
+                                </span>
+                                <span className="shrink-0 font-bold text-emerald-300">
+                                  {formatCop(op.rateCop)}
+                                </span>
+                              </div>
+                            ))}
+                            {recipe.notes && (
+                              <p className="rounded-lg bg-slate-900/90 p-2 text-[11px] text-slate-400">
+                                💡 {recipe.notes}
+                              </p>
+                            )}
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => startEditRecipeDraft(recipe)}
+                                className="rounded-lg border border-cyan-500/40 bg-cyan-950/50 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900"
+                              >
+                                ✏️ Editar / Actualizar
+                              </button>
+                              {isCustom && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeCustomRecipe(recipe.modelKey)}
+                                  className="rounded-lg border border-red-500/40 bg-red-950/40 px-2.5 py-1 text-[11px] font-bold text-red-300 hover:bg-red-900/60"
+                                >
+                                  🗑️ Quitar personal
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-400">
+                  🎙️ Tip: También puedes dictarle al chat algo como <em>«Guarda el conjunto Paulina: blusa 900 y pantalón 1.550»</em> y {persona.assistantName} lo suma automáticamente aquí.
+                </p>
+              </>
+            )}
           </div>
         </div>
       )}
