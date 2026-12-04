@@ -2,6 +2,7 @@ import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import type { GarmentsRow } from "@/lib/db.types";
 import NewOrderForm from "./NewOrderForm";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export default async function NewOrderPage({
   searchParams,
@@ -80,11 +81,16 @@ export default async function NewOrderPage({
 
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="text-2xl font-bold">Nueva orden de corte</h1>
-      <p className="mt-1 text-slate-400">
-        Define la matriz de tendido por talla y color. Generamos los atados con
-        código unívoco y sus QR para imprimir.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Nueva orden de corte</h1>
+          <p className="mt-1 text-slate-400">
+            Define la matriz de tendido por talla y color. Generamos los atados con
+            código unívoco y sus QR para imprimir.
+          </p>
+        </div>
+        <VideoGuideButton guideId="ordenes_qr" />
+      </div>
       <div className="mt-8">
         <NewOrderForm
           garments={(garments ?? []) as GarmentsRow[]}

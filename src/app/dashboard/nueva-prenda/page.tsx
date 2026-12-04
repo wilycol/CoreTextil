@@ -1,6 +1,7 @@
 import { getSession } from "@/lib/session";
 import { checkAIQuota } from "@/lib/services/aiQuota";
 import GarmentForm from "./GarmentForm";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export default async function NewGarmentPage() {
   const { profile } = await getSession();
@@ -15,7 +16,8 @@ export default async function NewGarmentPage() {
             Toma o sube una foto de la prenda y nuestra IA extraerá el despiece, la ruta de máquinas y los tiempos SAM al instante.
           </p>
         </div>
-        <div className="self-start sm:self-center">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <VideoGuideButton guideId="vision_engine" variant="compact" />
           {quota.limit === "unlimited" ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-400">
               ⚡ IA Ilimitada

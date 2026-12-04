@@ -1,6 +1,7 @@
 import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import TicketsClient, { type TicketsData } from "./TicketsClient";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 const REASON_LABEL: Record<string, string> = {
   missing_piece: "Pieza faltante",
@@ -60,12 +61,17 @@ export default async function TicketsPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="text-2xl font-bold">Tickets de faltantes</h1>
-      <p className="mt-1 text-slate-400">
-        Canal único entre operario → jefe de satélite → mesa de corte de la
-        marca. Nada se pierde: cada ticket nace de un atado con nomenclatura
-        unívoca.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Tickets de faltantes</h1>
+          <p className="mt-1 text-slate-400">
+            Canal único entre operario → jefe de satélite → mesa de corte de la
+            marca. Nada se pierde: cada ticket nace de un atado con nomenclatura
+            unívoca.
+          </p>
+        </div>
+        <VideoGuideButton guideId="tickets" />
+      </div>
       <div className="mt-8">
         <TicketsClient data={data} />
       </div>

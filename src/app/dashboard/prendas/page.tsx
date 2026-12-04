@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import { formatCop } from "@/lib/cop";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export default async function GarmentsPage() {
   const { profile } = await getSession();
@@ -33,12 +34,15 @@ export default async function GarmentsPage() {
             taller satélite junto con el corte.
           </p>
         </div>
-        <Link
-          href="/dashboard/nueva-prenda"
-          className="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-500"
-        >
-          + Nueva prenda
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <VideoGuideButton guideId="costo_ficha_pdf" />
+          <Link
+            href="/dashboard/nueva-prenda"
+            className="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-500"
+          >
+            + Nueva prenda
+          </Link>
+        </div>
       </div>
 
       {(garments ?? []).length === 0 ? (

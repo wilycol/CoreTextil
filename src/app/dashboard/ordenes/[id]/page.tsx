@@ -9,6 +9,7 @@ import LiquidationPanel from "./LiquidationPanel";
 import OrderNegotiationClient from "./OrderNegotiationClient";
 import DeleteOrderButton from "./DeleteOrderButton";
 import GarmentAssemblyViewer2D from "@/components/GarmentAssemblyViewer2D";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 const STATUS_LABEL: Record<string, string> = {
   draft: "Borrador",
@@ -141,7 +142,8 @@ export default async function OrderDetailPage({
             {STATUS_LABEL[o.status] ?? o.status}
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <VideoGuideButton guideId="gemelo_2d" variant="compact" label="🎬 Guía Gemelo 2D" />
           {isBrandOwner && (
             <DeleteOrderButton
               orderId={o.id}

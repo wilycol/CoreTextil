@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import NominaClient, { type NominaData } from "./NominaClient";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export default async function NominaPage() {
   const { profile } = await getSession();
@@ -70,11 +71,16 @@ export default async function NominaPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="text-2xl font-bold">Liquidación de nómina</h1>
-      <p className="mt-1 text-slate-400">
-        El destajo de tus operarios, liquidado a un clic. Elige el periodo,
-        revisa el desglose y guarda la liquidación como comprobante.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Liquidación de nómina</h1>
+          <p className="mt-1 text-slate-400">
+            El destajo de tus operarios, liquidado a un clic. Elige el periodo,
+            revisa el desglose y guarda la liquidación como comprobante.
+          </p>
+        </div>
+        <VideoGuideButton guideId="nomina" />
+      </div>
       <div className="mt-8">
         <NominaDataOrEmpty data={data} />
       </div>

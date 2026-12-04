@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import SimClient from "./SimClient";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export type OpLite = {
   id: string;
@@ -55,11 +56,16 @@ export default async function SimulatorPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="text-2xl font-bold">Simulador de rentabilidad</h1>
-      <p className="mt-1 text-slate-400">
-        Antes de aceptar un corte, mira si te deja margen: ingreso por unidad,
-        menos tu costo fijo unitario (CFI), menos la bolsa de operarios.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Simulador de rentabilidad</h1>
+          <p className="mt-1 text-slate-400">
+            Antes de aceptar un corte, mira si te deja margen: ingreso por unidad,
+            menos tu costo fijo unitario (CFI), menos la bolsa de operarios.
+          </p>
+        </div>
+        <VideoGuideButton guideId="simulador" />
+      </div>
       <div className="mt-8">
         <SimClient
           orders={orderList}

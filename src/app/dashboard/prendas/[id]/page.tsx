@@ -17,6 +17,7 @@ import MaterialsButtons from "./MaterialsButtons";
 import GarmentAssemblyGraph from "./GarmentAssemblyGraph";
 import OperationsEditor from "./OperationsEditor";
 import { deleteMaterialAction } from "./actions";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export default async function TechSheetPage({
   params,
@@ -84,7 +85,9 @@ export default async function TechSheetPage({
         >
           ← Volver a prendas
         </Link>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <VideoGuideButton guideId="costo_ficha_pdf" variant="compact" label="🎬 Guía Costo/PDF" />
+          <VideoGuideButton guideId="visor_2d_despiece" variant="compact" label="🎬 Guía Despiece 2D" />
           <DownloadPdfButton garmentId={g.id} />
           <PrintHint />
         </div>

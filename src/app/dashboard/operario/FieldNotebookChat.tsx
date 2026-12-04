@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatCop } from "@/lib/cop";
+import VideoGuideButton from "@/components/VideoGuideButton";
 import {
   formatRecipesSummaryText,
   mergeModelRecipes,
@@ -1311,6 +1312,8 @@ export default function FieldNotebookChat({
               ))}
             </select>
 
+            <VideoGuideButton guideId="cuaderno_ia" variant="compact" label="🎬 Guía" />
+
             <button
               type="button"
               onClick={() => setShowRecipesModal(true)}
@@ -1503,6 +1506,11 @@ export default function FieldNotebookChat({
                 >
                   ✏️ Mi horario y nombre
                 </button>
+                <VideoGuideButton
+                  guideId="cuaderno_ia"
+                  variant="compact"
+                  label="🎬 Ver cómo usar este chat (1 min)"
+                />
               </div>
               <ul className="space-y-1 text-[11.5px] text-slate-300">
                 <li>• <em>«Me llegó un bulto de pantalón crepé negro, 24 unidades»</em></li>

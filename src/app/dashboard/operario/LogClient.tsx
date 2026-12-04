@@ -6,6 +6,7 @@ import { logProduction } from "./actions";
 import { requestChangeAction, decideChangeAction } from "./changeActions";
 import ManualLogbook from "./ManualLogbook";
 import FieldNotebookChat from "./FieldNotebookChat";
+import VideoGuideButton from "@/components/VideoGuideButton";
 import type { ManualLog } from "./ManualLogbook";
 
 export type LogRow = {
@@ -294,17 +295,20 @@ function MarkingPanel({
   return (
     <div className="space-y-6">
       {/* Billetera del día */}
-      <div className="flex flex-wrap items-center gap-6 rounded-2xl border border-emerald-800 bg-emerald-950/40 p-5">
-        <div>
-          <p className="text-xs text-emerald-300/80">Ganado hoy</p>
-          <p className="text-3xl font-extrabold text-emerald-300">
-            {formatCop(wallet)}
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-800 bg-emerald-950/40 p-5">
+        <div className="flex flex-wrap items-center gap-6">
+          <div>
+            <p className="text-xs text-emerald-300/80">Ganado hoy</p>
+            <p className="text-3xl font-extrabold text-emerald-300">
+              {formatCop(wallet)}
+            </p>
+          </div>
+          <div className="text-emerald-200/80">
+            <p className="text-xs">Piezas de hoy</p>
+            <p className="text-xl font-bold">{pieces}</p>
+          </div>
         </div>
-        <div className="text-emerald-200/80">
-          <p className="text-xs">Piezas de hoy</p>
-          <p className="text-xl font-bold">{pieces}</p>
-        </div>
+        <VideoGuideButton guideId="marcacion" />
       </div>
 
       {/* Paso 1: orden */}
