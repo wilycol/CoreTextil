@@ -71,14 +71,22 @@ const MACHINE_LABEL: Record<string, string> = {
   collarin: "Collarín",
 };
 
+export type FieldChatUserContext = {
+  fullName?: string | null;
+  defaultMachine?: string | null;
+  enableAbbieCatalog?: boolean;
+};
+
 export default function LogClient({
   data,
   preselectedCode,
   manualKeySuffix,
+  fieldChatUser,
 }: {
   data: MarkingData;
   preselectedCode?: string | null;
   manualKeySuffix?: string | null;
+  fieldChatUser?: FieldChatUserContext;
 }) {
   // Clave de almacenamiento del cuaderno manual (por usuario, evita mezclar
   // roles en el mismo navegador)
@@ -122,7 +130,10 @@ export default function LogClient({
         </div>
 
         {tab === "chat" && (
-          <FieldNotebookChat storageSuffix={manualKeySuffix ?? "libre"} />
+          <FieldNotebookChat
+            storageSuffix={manualKeySuffix ?? "libre"}
+            userContext={fieldChatUser}
+          />
         )}
         {tab === "manual" && (
           <ManualLogbook
@@ -189,7 +200,10 @@ export default function LogClient({
       </div>
 
       {tab === "chat" && (
-        <FieldNotebookChat storageSuffix={manualKeySuffix ?? "libre"} />
+        <FieldNotebookChat
+          storageSuffix={manualKeySuffix ?? "libre"}
+          userContext={fieldChatUser}
+        />
       )}
       {tab === "manual" && (
         <ManualLogbook

@@ -74,13 +74,81 @@ export interface OperatorPersonaProfile {
 }
 
 export const DEFAULT_OPERATOR_PROFILE: OperatorPersonaProfile = {
-  operatorName: "Wily",
-  assistantName: "Beatriz",
-  morningStart: "07:30",
+  operatorName: "Operario",
+  assistantName: "CoreTextil IA",
+  morningStart: "08:00",
   lunchStart: "12:00",
-  lunchEnd: "13:30",
-  afternoonEnd: "18:00",
+  lunchEnd: "13:00",
+  afternoonEnd: "17:00",
 };
+
+/** Extrae un nombre corto limpio desde profiles.full_name (ej. "Andreína Gómez" -> "Andreína"). */
+export function extractFirstName(fullName?: string | null): string {
+  const clean = (fullName || "").trim();
+  if (!clean) return DEFAULT_OPERATOR_PROFILE.operatorName;
+  const first = clean.split(/\s+/)[0]?.trim();
+  return first || DEFAULT_OPERATOR_PROFILE.operatorName;
+}
+
+/** Construye la ficha inicial personalizada para cada cuenta sin mezclar datos de otros usuarios. */
+export function buildDefaultProfileForUser(fullName?: string | null): OperatorPersonaProfile {
+  return {
+    ...DEFAULT_OPERATOR_PROFILE,
+    operatorName: extractFirstName(fullName),
+  };
+}
+
+/**
+ * Corrige automáticamente cuentas de otros usuarios que hayan abierto el chat antes de este fix
+ * y heredado en localStorage/nube los valores fijos legacy ("Wily" / "Beatriz" / "07:30-18:00").
+ * Nunca altera la cuenta del superadmin ni perfiles cuya cuenta sí corresponde a Wily.
+ */
+export function sanitizeInheritedLegacyProfile(params: {
+  profile?: Partial<OperatorPersonaProfile> | null;
+  accountFullName?: string | null;
+  allowLegacyOwnerDefaults?: boolean;
+  hasUserOperations?: boolean;
+}): OperatorPersonaProfile {
+  const fallback = buildDefaultProfileForUser(params.accountFullName);
+  const raw = params.profile;
+  if (!raw) return fallback;
+
+  const merged: OperatorPersonaProfile = {
+    operatorName: raw.operatorName?.trim() || fallback.operatorName,
+    assistantName: raw.assistantName?.trim() || fallback.assistantName,
+    morningStart: raw.morningStart?.trim() || fallback.morningStart,
+    lunchStart: raw.lunchStart?.trim() || fallback.lunchStart,
+    lunchEnd: raw.lunchEnd?.trim() || fallback.lunchEnd,
+    afternoonEnd: raw.afternoonEnd?.trim() || fallback.afternoonEnd,
+  };
+
+  if (params.allowLegacyOwnerDefaults) return merged;
+
+  const accountLower = (params.accountFullName || "").toLowerCase();
+  const accountIsWily = /\bwil+y\b/.test(accountLower);
+  if (accountIsWily) return merged;
+
+  const hasLegacyOwnerPersona =
+    merged.operatorName.toLowerCase() === "wily" &&
+    merged.assistantName.toLowerCase() === "beatriz";
+
+  if (!hasLegacyOwnerPersona) return merged;
+
+  const hasLegacySchedule =
+    merged.morningStart === "07:30" &&
+    merged.lunchStart === "12:00" &&
+    merged.lunchEnd === "13:30" &&
+    merged.afternoonEnd === "18:00";
+
+  return {
+    operatorName: fallback.operatorName,
+    assistantName: DEFAULT_OPERATOR_PROFILE.assistantName,
+    morningStart: hasLegacySchedule && !params.hasUserOperations ? fallback.morningStart : merged.morningStart,
+    lunchStart: hasLegacySchedule && !params.hasUserOperations ? fallback.lunchStart : merged.lunchStart,
+    lunchEnd: hasLegacySchedule && !params.hasUserOperations ? fallback.lunchEnd : merged.lunchEnd,
+    afternoonEnd: hasLegacySchedule && !params.hasUserOperations ? fallback.afternoonEnd : merged.afternoonEnd,
+  };
+}
 
 export interface CustomModelRecipe {
   modelKey: string;

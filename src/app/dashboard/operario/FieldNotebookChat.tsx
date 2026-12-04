@@ -9,12 +9,13 @@ import {
   type EnrichedModelRecipe,
 } from "@/lib/abbieCatalog";
 import {
+  buildDefaultProfileForUser,
   computeDaySummary,
   computeOperationTiming,
-  DEFAULT_OPERATOR_PROFILE,
   getColombiaDateStr,
   getColombiaTimeLabel,
   sanitizeDateStr,
+  sanitizeInheritedLegacyProfile,
   type ActiveOperationTimer,
   type AppliedActionSummary,
   type CustomModelRecipe,
@@ -27,52 +28,78 @@ import {
   type OperatorPersonaProfile,
 } from "@/lib/fieldChatTypes";
 
+export interface FieldChatUserContext {
+  fullName?: string | null;
+  defaultMachine?: string | null;
+  enableAbbieCatalog?: boolean;
+}
+
 const MACHINES = [
-  "Fileteadora",
   "Plana",
+  "Fileteadora",
   "Collarín",
   "Presilladora",
   "Multi-máquina",
 ] as const;
 
-const DEFAULT_STATE: FieldNotebookState = {
-  lots: [],
-  operations: [],
-  novelties: [],
-  messages: [],
-  activeTimers: [],
-  customRecipes: [],
-  profile: DEFAULT_OPERATOR_PROFILE,
-  primaryMachine: "Fileteadora",
-};
+function buildDefaultState(userContext?: FieldChatUserContext): FieldNotebookState {
+  return {
+    lots: [],
+    operations: [],
+    novelties: [],
+    messages: [],
+    activeTimers: [],
+    customRecipes: [],
+    profile: buildDefaultProfileForUser(userContext?.fullName),
+    primaryMachine: userContext?.defaultMachine?.trim() || "Plana",
+  };
+}
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function loadChatState(storageKey: string): FieldNotebookState {
-  if (typeof window === "undefined") return DEFAULT_STATE;
+function loadChatState(
+  storageKey: string,
+  userContext?: FieldChatUserContext
+): FieldNotebookState {
+  const fallback = buildDefaultState(userContext);
+  if (typeof window === "undefined") return fallback;
   try {
     const raw = localStorage.getItem(storageKey);
-    if (!raw) return DEFAULT_STATE;
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<FieldNotebookState>;
+    const operations = Array.isArray(parsed.operations) ? parsed.operations : [];
+    const safeProfile = sanitizeInheritedLegacyProfile({
+      profile: parsed.profile,
+      accountFullName: userContext?.fullName,
+      allowLegacyOwnerDefaults: Boolean(userContext?.enableAbbieCatalog),
+      hasUserOperations: operations.length > 0,
+    });
+    const hadLegacyOwnerProfile =
+      !userContext?.enableAbbieCatalog &&
+      parsed.profile?.operatorName?.toLowerCase() === "wily" &&
+      parsed.profile?.assistantName?.toLowerCase() === "beatriz" &&
+      operations.length === 0;
+    const primaryMachine =
+      hadLegacyOwnerProfile && parsed.primaryMachine === "Fileteadora"
+        ? fallback.primaryMachine
+        : typeof parsed.primaryMachine === "string" && parsed.primaryMachine
+          ? parsed.primaryMachine
+          : fallback.primaryMachine;
+
     return {
       lots: Array.isArray(parsed.lots) ? parsed.lots : [],
-      operations: Array.isArray(parsed.operations) ? parsed.operations : [],
+      operations,
       novelties: Array.isArray(parsed.novelties) ? parsed.novelties : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
       activeTimers: Array.isArray(parsed.activeTimers) ? parsed.activeTimers : [],
       customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
-      profile: parsed.profile
-        ? { ...DEFAULT_OPERATOR_PROFILE, ...parsed.profile }
-        : DEFAULT_OPERATOR_PROFILE,
-      primaryMachine:
-        typeof parsed.primaryMachine === "string" && parsed.primaryMachine
-          ? parsed.primaryMachine
-          : "Fileteadora",
+      profile: safeProfile,
+      primaryMachine,
     };
   } catch {
-    return DEFAULT_STATE;
+    return fallback;
   }
 }
 
@@ -134,7 +161,7 @@ function applyActionsToState(
   const activeTimers: ActiveOperationTimer[] = [...(prev.activeTimers ?? [])];
   const customRecipes: CustomModelRecipe[] = [...(prev.customRecipes ?? [])];
   let profile: OperatorPersonaProfile = {
-    ...DEFAULT_OPERATOR_PROFILE,
+    ...buildDefaultProfileForUser(),
     ...(prev.profile ?? {}),
   };
   const summaries: AppliedActionSummary[] = [];
@@ -573,9 +600,22 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: string }) {
+export default function FieldNotebookChat({
+  storageSuffix,
+  userContext,
+}: {
+  storageSuffix: string;
+  userContext?: FieldChatUserContext;
+}) {
   const storageKey = `coretextil_field_chat_${storageSuffix}`;
-  const [state, setState] = useState<FieldNotebookState>(() => loadChatState(storageKey));
+  const includeAbbieCatalog = Boolean(userContext?.enableAbbieCatalog);
+  const defaultProfile = useMemo(
+    () => buildDefaultProfileForUser(userContext?.fullName),
+    [userContext?.fullName]
+  );
+  const [state, setState] = useState<FieldNotebookState>(() =>
+    loadChatState(storageKey, userContext)
+  );
   const [inputText, setInputText] = useState("");
   const [pendingPhoto, setPendingPhoto] = useState<{
     dataUrl: string;
@@ -619,12 +659,15 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
     [state, reportDate, todayDate]
   );
   const mergedRecipes: EnrichedModelRecipe[] = useMemo(
-    () => mergeModelRecipes((state.customRecipes ?? []) as AbbieModelRecipe[]),
-    [state.customRecipes]
+    () =>
+      includeAbbieCatalog
+        ? mergeModelRecipes((state.customRecipes ?? []) as AbbieModelRecipe[])
+        : mergeModelRecipes((state.customRecipes ?? []) as AbbieModelRecipe[], []),
+    [state.customRecipes, includeAbbieCatalog]
   );
   const activeTimers = state.activeTimers ?? [];
   const persona: OperatorPersonaProfile = {
-    ...DEFAULT_OPERATOR_PROFILE,
+    ...defaultProfile,
     ...(state.profile ?? {}),
   };
   const selectedLot = useMemo(
@@ -666,9 +709,26 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                   localStorage.setItem(`${storageKey}_updated_at`, String(remoteUpdatedMs));
                 } catch {}
               }
+              const remoteOps = Array.isArray(remote.operations) ? remote.operations : local.operations;
+              const safeRemoteProfile = sanitizeInheritedLegacyProfile({
+                profile: remote.profile ?? local.profile,
+                accountFullName: userContext?.fullName,
+                allowLegacyOwnerDefaults: includeAbbieCatalog,
+                hasUserOperations: remoteOps.length > 0,
+              });
+              const hadLegacyOwnerProfile =
+                !includeAbbieCatalog &&
+                remote.profile?.operatorName?.toLowerCase() === "wily" &&
+                remote.profile?.assistantName?.toLowerCase() === "beatriz" &&
+                remoteOps.length === 0;
+              const safePrimaryMachine =
+                hadLegacyOwnerProfile && remote.primaryMachine === "Fileteadora"
+                  ? userContext?.defaultMachine?.trim() || "Plana"
+                  : remote.primaryMachine || local.primaryMachine;
+
               return {
                 lots: Array.isArray(remote.lots) ? remote.lots : local.lots,
-                operations: Array.isArray(remote.operations) ? remote.operations : local.operations,
+                operations: remoteOps,
                 novelties: Array.isArray(remote.novelties) ? remote.novelties : local.novelties,
                 messages: Array.isArray(remote.messages) ? remote.messages : local.messages,
                 activeTimers: Array.isArray(remote.activeTimers)
@@ -677,10 +737,8 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                 customRecipes: Array.isArray(remote.customRecipes)
                   ? remote.customRecipes
                   : local.customRecipes ?? [],
-                profile: remote.profile
-                  ? { ...DEFAULT_OPERATOR_PROFILE, ...remote.profile }
-                  : local.profile ?? DEFAULT_OPERATOR_PROFILE,
-                primaryMachine: remote.primaryMachine || local.primaryMachine,
+                profile: safeRemoteProfile,
+                primaryMachine: safePrimaryMachine,
               };
             }
             return local;
@@ -695,7 +753,7 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [storageKey, includeAbbieCatalog, userContext?.fullName, userContext?.defaultMachine]);
 
   useEffect(() => {
     saveChatState(storageKey, state);
@@ -1418,15 +1476,38 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
           {state.messages.length === 0 && (
             <div className="space-y-3 rounded-2xl border border-cyan-500/20 bg-slate-900/60 p-4 text-xs text-slate-300">
               <p className="font-bold text-cyan-300">
-                👋 ¡Hola! Soy tu Cuaderno de Campo IA en {state.primaryMachine}.
+                👋 ¡Hola, {persona.operatorName}! Soy {persona.assistantName}, tu Cuaderno de Campo personal.
               </p>
               <p className="leading-relaxed text-slate-400">
-                No tienes que llenar formularios. Toca el micrófono 🎙️ o escríbeme normal como por WhatsApp:
+                Tu memoria es 100% individual para tu cuenta. Elige tu máquina principal o toca el micrófono 🎙️ para empezar:
               </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {MACHINES.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => updateMachine(m)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                      state.primaryMachine === m
+                        ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                        : "border-slate-700 bg-slate-950 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    ⚙️ {m}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(true)}
+                  className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/60"
+                >
+                  ✏️ Mi horario y nombre
+                </button>
+              </div>
               <ul className="space-y-1 text-[11.5px] text-slate-300">
-                <li>• <em>«Me llegó un bulto de pantalón Antonella, talla única, marrón, tela crepé»</em></li>
-                <li>• <em>«Ya cerré tiros en filete, salieron 24 exactos y se los pasé al planero»</em></li>
-                <li>• <em>«Volvió el Antonella, cerré costados a los 24 a 350 pesos»</em></li>
+                <li>• <em>«Me llegó un bulto de pantalón crepé negro, 24 unidades»</em></li>
+                <li>• <em>«Ya cerré costados a los 24 a 350 pesos»</em></li>
+                <li>• <em>«Guarda el conjunto Verano: blusa 1.000 y pantalón 1.500»</em></li>
               </ul>
             </div>
           )}
@@ -2123,7 +2204,10 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                   📚 Precios por Conjunto ({mergedRecipes.length})
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Base ABBIE + tu experiencia personal en {state.primaryMachine}. Se sincroniza con la nube y alimenta a {persona.assistantName}.
+                  {includeAbbieCatalog
+                    ? `Base ABBIE + tu experiencia personal en ${state.primaryMachine}.`
+                    : `Tu tarifario personal de prendas y conjuntos en ${state.primaryMachine}.`}{" "}
+                  Se sincroniza con la nube y alimenta a {persona.assistantName}.
                 </p>
               </div>
               <button
@@ -2325,7 +2409,8 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                       navigator.clipboard.writeText(
                         formatRecipesSummaryText(
                           (state.customRecipes ?? []) as AbbieModelRecipe[],
-                          state.primaryMachine
+                          state.primaryMachine,
+                          includeAbbieCatalog
                         )
                       );
                       setCopiedRecipes(true);
@@ -2338,6 +2423,13 @@ export default function FieldNotebookChat({ storageSuffix }: { storageSuffix: st
                 </div>
 
                 <div className="space-y-2">
+                  {mergedRecipes.length === 0 && (
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-center text-xs text-slate-400">
+                      Aún no tienes conjuntos guardados en tu tarifario personal. Toca{" "}
+                      <strong className="text-cyan-300">➕ Agregar conjunto</strong> o díctaselo a{" "}
+                      <strong className="text-slate-200">{persona.assistantName}</strong> en el chat para guardarlo para siempre.
+                    </div>
+                  )}
                   {mergedRecipes.map((recipe, idx) => {
                     const isExpanded = expandedRecipeKey === recipe.modelKey;
                     const isCustom = recipe.verifiedSource === "user_custom";

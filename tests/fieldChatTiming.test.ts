@@ -1,11 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
+  buildDefaultProfileForUser,
   buildExactFinancialLedger,
   computeDaySummary,
   computeOperationTiming,
   DEFAULT_OPERATOR_PROFILE,
   getPreviousDateStr,
   sanitizeDateStr,
+  sanitizeInheritedLegacyProfile,
 } from "@/lib/fieldChatTypes";
 import {
   ABBIE_COLLECTIONS,
@@ -37,7 +39,7 @@ describe("Field Notebook IA — Timing, Lunch SAM, Exact Ledger & ABBIE Recipes"
       "2026-12-02T11:30:00-05:00",
       "2026-12-02T14:00:00-05:00",
       24,
-      DEFAULT_OPERATOR_PROFILE
+      { lunchStart: "12:00", lunchEnd: "13:30" }
     );
     expect(t.lunchDeductedMinutes).toBe(90);
     expect(t.durationMinutes).toBe(60);
@@ -209,5 +211,63 @@ describe("Field Notebook IA — Timing, Lunch SAM, Exact Ledger & ABBIE Recipes"
     );
     expect(summaryTxt).toContain("PAULINA BENGALINA");
     expect(summaryTxt).toContain("MAYA");
+  });
+
+  it("isolates individual operator identity and excludes ABBIE catalog for non-ABBIE users", () => {
+    // 1. Neutral defaults never leak Wily/Beatriz
+    expect(DEFAULT_OPERATOR_PROFILE.operatorName).toBe("Operario");
+    expect(DEFAULT_OPERATOR_PROFILE.assistantName).toBe("CoreTextil IA");
+
+    const andreinaProfile = buildDefaultProfileForUser("Andreína Pérez");
+    expect(andreinaProfile.operatorName).toBe("Andreína");
+    expect(andreinaProfile.assistantName).toBe("CoreTextil IA");
+
+    // 2. Auto-heals another user's session that inherited old hardcoded Wily/Beatriz defaults
+    const healed = sanitizeInheritedLegacyProfile({
+      profile: {
+        operatorName: "Wily",
+        assistantName: "Beatriz",
+        morningStart: "07:30",
+        lunchStart: "12:00",
+        lunchEnd: "13:30",
+        afternoonEnd: "18:00",
+      },
+      accountFullName: "Andreína Pérez",
+      allowLegacyOwnerDefaults: false,
+      hasUserOperations: false,
+    });
+    expect(healed.operatorName).toBe("Andreína");
+    expect(healed.assistantName).toBe("CoreTextil IA");
+    expect(healed.morningStart).toBe("08:00");
+    expect(healed.afternoonEnd).toBe("17:00");
+
+    // 3. Preserves Wily's personal profile intact when superadmin / owner
+    const ownerKept = sanitizeInheritedLegacyProfile({
+      profile: {
+        operatorName: "Wily",
+        assistantName: "Beatriz",
+        morningStart: "07:30",
+        lunchStart: "12:00",
+        lunchEnd: "13:30",
+        afternoonEnd: "18:00",
+      },
+      accountFullName: "Wily",
+      allowLegacyOwnerDefaults: true,
+      hasUserOperations: true,
+    });
+    expect(ownerKept.operatorName).toBe("Wily");
+    expect(ownerKept.assistantName).toBe("Beatriz");
+    expect(ownerKept.morningStart).toBe("07:30");
+
+    // 4. Non-ABBIE users get zero ABBIE models/collections in prompt or recipe list
+    const privatePrompt = formatCatalogContextForPrompt({
+      dbGarments: [],
+      customRecipes: [],
+      includeAbbieCatalog: false,
+    });
+    expect(privatePrompt).not.toContain("ABBIE");
+    expect(privatePrompt).not.toContain("ANTONELLA");
+    expect(privatePrompt).not.toContain("MEILIN");
+    expect(mergeModelRecipes([], [])).toHaveLength(0);
   });
 });

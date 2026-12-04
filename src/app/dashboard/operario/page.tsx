@@ -231,11 +231,38 @@ export default async function OperatorLogPage({
     recentRequests,
   };
 
+  // Leer máquinas configuradas en el perfil del operario (para no forzar una máquina ajena)
+  const { data: opProfile } = await supabase
+    .from("operator_profiles")
+    .select("machines")
+    .eq("id", profile.id)
+    .maybeSingle();
+
+  const rawMachines = Array.isArray((opProfile as { machines?: string[] } | null)?.machines)
+    ? ((opProfile as { machines?: string[] }).machines ?? [])
+    : [];
+  const normalizeMachine = (raw?: string): string | null => {
+    if (!raw) return null;
+    const m = raw.toLowerCase();
+    if (m.includes("filet")) return "Fileteadora";
+    if (m.includes("plan")) return "Plana";
+    if (m.includes("collar") || m.includes("recubr")) return "Collarín";
+    if (m.includes("presill")) return "Presilladora";
+    return null;
+  };
+  const defaultMachine =
+    normalizeMachine(rawMachines[0]) ?? (isSuperAdmin ? "Fileteadora" : "Plana");
+
   return (
     <LogClient
       data={data}
       preselectedCode={bundleParam ?? null}
       manualKeySuffix={profile.id}
+      fieldChatUser={{
+        fullName: profile.full_name,
+        defaultMachine,
+        enableAbbieCatalog: isSuperAdmin,
+      }}
     />
   );
 }
