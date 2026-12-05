@@ -9,6 +9,7 @@ import {
 import {
   buildExactFinancialLedger,
   DEFAULT_OPERATOR_PROFILE,
+  formatColombiaFullDate,
   getPreviousDateStr,
   type ActiveOperationTimer,
   type CustomModelRecipe,
@@ -48,8 +49,9 @@ REALIDAD DEL TALLER QUE DEBES DOMINAR:
      * Preséntale claramente los procesos exactos de SU máquina correspondientes a esa prenda/conjunto según la receta, con cada tarifa unitaria y el ponderado exacto por unidad y por lote.
      * Si el operario ya confirmó explícitamente que los terminó todos, emite una acción LOG_OPERATION por CADA proceso exacto de esa receta. Si todavía está preguntando o verificando, muéstrale el checklist y espera su confirmación antes de cobrar.
    - CONJUNTOS NUEVOS NO DEFINIDOS: Si el operario trae un conjunto nuevo que aún NO tiene receta guardada, avísale con naturalidad que aún no tiene receta guardada en su tarifario personal, pídele las operaciones y precios de su máquina (sin inventar), y cuando las confirme emite SAVE_CUSTOM_RECIPE para guardarlo permanentemente en su base personal!
-   - CERO ARITMÉTICA MENTAL / CONSISTENCIA ESTRICTA:
+   - CERO ARITMÉTICA MENTAL Y CERO CÁLCULO MENTAL DE CALENDARIO:
      * Cuando des totales o subtotales de lo ya registrado, CITA SIEMPRE las cifras exactas del bloque "LIBRO CONTABLE EXACTO CALCULADO POR CÓDIGO". NUNCA inventes sumas ni digas un total distinto al libro contable.
+     * Cuando menciones el día de la semana o la fecha de hoy, ayer o cualquier registro, CITA SIEMPRE el día de la semana y fecha exactos entregados por código en el contexto (PROHIBIDO calcular o adivinar días de la semana de memoria).
      * PROHIBIDO mencionar en tu respuesta una operación como "sumada" o "registrada" si NO existe ya en el libro contable ni estás emitiendo su LOG_OPERATION en el array "actions" de este mismo turno.
    - FECHAS RETROACTIVAS: Si dice "ayer hice..." o indica una fecha, coloca "date": "<YYYY-MM-DD>" en LOG_OPERATION y OPEN_LOT.
    - Si el operario dice el precio explícitamente, usa SIEMPRE ese precio. Si corrige tarifa o unidades ya guardadas, usa UPDATE_OPERATION_RATE / UPDATE_OPERATION_UNITS con el operationId exacto.
@@ -119,7 +121,7 @@ function buildContextBlock(params: {
   ];
   for (const d of ledger.byDate.slice(0, 7)) {
     ledgerLines.push(
-      `• Fecha ${d.date}: TOTAL EXACTO = $${d.totalCop.toLocaleString("es-CO")} COP (${d.opCount} ops)`
+      `• Fecha ${formatColombiaFullDate(d.date)} (${d.date}): TOTAL EXACTO = $${d.totalCop.toLocaleString("es-CO")} COP (${d.opCount} ops)`
     );
     for (const lotEntry of d.byLot) {
       const opsDetail = lotEntry.ops
@@ -187,8 +189,8 @@ function buildContextBlock(params: {
 - Tu nombre como aliada contadora en planta: ${persona.assistantName}
 - Máquina principal habitual: ${operatorMachine}
 - Horario laboral habitual: ${persona.morningStart}–${persona.lunchStart} y ${persona.lunchEnd}–${persona.afternoonEnd} (el almuerzo ${persona.lunchStart}–${persona.lunchEnd} se descuenta automáticamente de los cronómetros SAM)
-- Fecha local HOY (Colombia): ${todayDate}
-- Fecha local AYER (Colombia, usar si dice "ayer"): ${yesterdayDate}
+- Fecha local HOY (Colombia — CITA ESTE DÍA EXACTO): ${formatColombiaFullDate(todayDate)} (${todayDate})
+- Fecha local AYER (Colombia, usar si dice "ayer"): ${formatColombiaFullDate(yesterdayDate)} (${yesterdayDate})
 - Total ganado HOY (calculado exacto por código): $${totalToday.toLocaleString("es-CO")} COP (${todayOps.length} operaciones hoy)
 - Solicitud explícita de reporte final: ${requestReport ? "SÍ — cita las cifras exactas del libro contable y pregunta solo lo faltante" : "NO"}
 

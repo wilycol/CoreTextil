@@ -5,6 +5,7 @@ import {
   computeDaySummary,
   computeOperationTiming,
   DEFAULT_OPERATOR_PROFILE,
+  formatColombiaFullDate,
   getPreviousDateStr,
   sanitizeDateStr,
   sanitizeInheritedLegacyProfile,
@@ -57,10 +58,13 @@ describe("Field Notebook IA — Timing, Lunch SAM, Exact Ledger & ABBIE Recipes"
     expect(stale.minutesPerUnit).toBeNull();
   });
 
-  it("computes yesterday date and validates YYYY-MM-DD strictly", () => {
+  it("computes yesterday date, validates YYYY-MM-DD strictly, and formats exact Spanish weekday", () => {
     expect(getPreviousDateStr("2026-12-01")).toBe("2026-11-30");
     expect(sanitizeDateStr("2026-11-30", "2026-12-01")).toBe("2026-11-30");
     expect(sanitizeDateStr("ayer", "2026-12-01")).toBe("2026-12-01");
+    expect(formatColombiaFullDate("2026-12-05")).toBe("sábado, 5 de diciembre de 2026");
+    expect(formatColombiaFullDate("2026-12-04")).toBe("viernes, 4 de diciembre de 2026");
+    expect(formatColombiaFullDate("2026-12-06")).toBe("domingo, 6 de diciembre de 2026");
   });
 
   it("calculates exact Antonella ($84.500) + Meilin ($55.200) = $139.700 ledger with zero drift", () => {

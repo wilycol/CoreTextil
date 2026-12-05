@@ -476,6 +476,49 @@ export function getColombiaTimeLabel(d: Date = new Date()): string {
   }
 }
 
+const SPANISH_WEEKDAYS = [
+  "domingo",
+  "lunes",
+  "martes",
+  "miércoles",
+  "jueves",
+  "viernes",
+  "sábado",
+] as const;
+
+const SPANISH_MONTHS = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+] as const;
+
+/**
+ * Formatea una fecha calendario "YYYY-MM-DD" con día de la semana exacto en español
+ * (ej. "2026-12-05" -> "sábado, 5 de diciembre de 2026") sin depender de cálculo mental de IA
+ * ni de diferencias de zona horaria o paquetes ICU.
+ */
+export function formatColombiaFullDate(dateStr: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!m) return dateStr;
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return dateStr;
+  const utcNoon = new Date(Date.UTC(year, monthIdx, day, 12, 0, 0));
+  const weekday = SPANISH_WEEKDAYS[utcNoon.getUTCDay()];
+  const monthName = SPANISH_MONTHS[monthIdx];
+  return `${weekday}, ${day} de ${monthName} de ${year}`;
+}
+
 export function computeDaySummary(
   state: Pick<FieldNotebookState, "lots" | "operations" | "novelties">,
   targetDate: string
