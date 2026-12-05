@@ -2,6 +2,7 @@ import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import TalentoClient from "./TalentoClient";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export type FreeOperator = {
   id: string;
@@ -57,11 +58,14 @@ export default async function TalentoPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-slate-100">Bolsa de Empleo Interna</h1>
-        <p className="mt-1 text-slate-400">
-          Encuentra operarios libres en la plataforma. Filtra por especialidad o maquinaria, contacta por WhatsApp e invítalos a unirse a tu nómina.
-        </p>
+      <div className="mb-8 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-100">Bolsa de Empleo Interna</h1>
+          <p className="mt-1 text-slate-400">
+            Encuentra operarios libres en la plataforma. Filtra por especialidad o maquinaria, contacta por WhatsApp e invítalos a unirse a tu nómina.
+          </p>
+        </div>
+        <VideoGuideButton guideId="talento" />
       </div>
 
       <TalentoClient operators={freeOperators} />

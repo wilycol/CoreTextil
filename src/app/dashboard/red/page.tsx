@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import RedClient from "./RedClient";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export const dynamic = "force-dynamic";
 
@@ -156,13 +157,14 @@ export default async function RedPage() {
 
     return (
       <div>
-        <div className="mb-6 flex items-end justify-between">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-slate-100">Mi Red de Talleres</h1>
             <p className="mt-1 text-slate-400">
               Administra los talleres satélite vinculados a tu marca y consulta sus órdenes en curso.
             </p>
           </div>
+          <VideoGuideButton guideId="mi_red" />
         </div>
         <RedClient role="brand" satellites={satellites} />
       </div>
@@ -257,13 +259,14 @@ export default async function RedPage() {
 
     return (
       <div>
-        <div className="mb-6 flex items-end justify-between">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-slate-100">Mi Red de Talleres Satélites</h1>
             <p className="mt-1 text-slate-400">
               Consulta los talleres donde confeccionas a destajo, tu conteo de prendas por taller y tu billetera acumulada.
             </p>
           </div>
+          <VideoGuideButton guideId="mi_red" />
         </div>
         <RedClient
           role="operator"
@@ -470,12 +473,16 @@ export default async function RedPage() {
 
   return (
     <div>
-      <div className="mb-6 flex items-end justify-between">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-100">Mi Red & Cuadrilla de Taller</h1>
           <p className="mt-1 text-slate-400">
             Administra tus Marcas Clientes vinculadas, consulta sus órdenes de corte en curso y gestiona tu cuadrilla de operarios.
           </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <VideoGuideButton guideId="mi_red" variant="compact" label="🎬 Guía Mi Red" />
+          <VideoGuideButton guideId="cuadrilla" variant="compact" label="🎬 Guía Cuadrilla" />
         </div>
       </div>
       <RedClient role="satellite" brandNetwork={brandNetwork} operators={operators} />

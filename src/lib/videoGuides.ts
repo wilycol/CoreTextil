@@ -13,7 +13,16 @@ export type VideoGuideId =
   | "gemelo_2d"
   | "vision_engine"
   | "costo_ficha_pdf"
-  | "ordenes_qr";
+  | "ordenes_qr"
+  | "talento"
+  | "cuadrilla"
+  | "negociacion"
+  | "liquidacion"
+  | "mi_red"
+  | "reportes"
+  | "acceso_sso"
+  | "soporte"
+  | "pwa_seguridad";
 
 export interface VideoGuideSpec {
   id: VideoGuideId;
@@ -167,6 +176,114 @@ export const VIDEO_GUIDES: Record<VideoGuideId, VideoGuideSpec> = {
       "Asigna tu orden a un taller satélite con precio unitario acordado",
       "Define la matriz de tallas y colores para generar atados con código único",
       "Imprime las etiquetas QR listas para pegar en cada bulto de corte",
+    ],
+  },
+  talento: {
+    id: "talento",
+    title: "Guía: Bolsa de Empleo Textil Interna",
+    subtitle: "Encuentra operarios libres por máquina, especialidad y contáctalos al instante",
+    durationLabel: "0:25",
+    videoUrl: `${R2_BASE}/coretextil_ep22_bolsa_talento_1080p.mp4`,
+    highlights: [
+      "Filtra operarios disponibles por Fileteadora, Plana o Collarín en segundos",
+      "Revisa experiencia y especialidades reales antes de contactar",
+      "Escribe directo por WhatsApp o invita a tu nómina en un clic",
+    ],
+  },
+  cuadrilla: {
+    id: "cuadrilla",
+    title: "Guía: Mi Taller, Cuadrilla y Tickets",
+    subtitle: "Controla tu capacidad instalada, destajo diario y novedades de planta en vivo",
+    durationLabel: "0:24",
+    videoUrl: `${R2_BASE}/coretextil_ep15_cuadrilla_mi_taller_1080p.mp4`,
+    highlights: [
+      "Define capacidad instalada y Costo Fijo Unitario (CFI) automático",
+      "Supervisa piezas y destajo por operario sin preguntar puesto por puesto",
+      "Valida tickets de faltantes o tela manchada y escálalos a la marca en un toque",
+    ],
+  },
+  negociacion: {
+    id: "negociacion",
+    title: "Guía: Negociación de Órdenes Marca ↔ Satélite",
+    subtitle: "Acuerda tarifa por prenda y fecha antes de cortar sin malentendidos al liquidar",
+    durationLabel: "0:24",
+    videoUrl: `${R2_BASE}/coretextil_ep06_negociacion_ordenes_1080p.mp4`,
+    highlights: [
+      "Revisa tarifa unitaria, cantidad total y valor del lote antes de aceptar",
+      "Envía contrapropuesta rentable respaldada por tu Simulador CFI",
+      "Sella el precio acordado y habilita los atados QR para planta",
+    ],
+  },
+  liquidacion: {
+    id: "liquidacion",
+    title: "Guía: Reposición y Liquidación Segura 100%",
+    subtitle: "Candado automático de ruta completa antes de cerrar el pago final del lote",
+    durationLabel: "0:26",
+    videoUrl: `${R2_BASE}/coretextil_ep07_08_reposicion_liquidacion_1080p.mp4`,
+    highlights: [
+      "Visualiza en vivo cuántas unidades tienen ruta 100% completa",
+      "Controla piezas pendientes en Mesa de Reposición sin perder inventario",
+      "Liquida el lote en 1 clic con comprobante contable automático",
+    ],
+  },
+  mi_red: {
+    id: "mi_red",
+    title: "Guía: Ecosistema Mi Red en Tiempo Real",
+    subtitle: "Conecta marcas, talleres satélite y operarios con avance vivo costura por costura",
+    durationLabel: "0:24",
+    videoUrl: `${R2_BASE}/coretextil_ep09_mi_red_tiempo_real_1080p.mp4`,
+    highlights: [
+      "Marcas: revisan avance real por taller y operación sin llamadas",
+      "Satélites: controlan marcas clientes, prendas en proceso y saldo por facturar",
+      "Operarios: consolidan sus talleres vinculados y billetera global",
+    ],
+  },
+  reportes: {
+    id: "reportes",
+    title: "Guía: Reportes Contables y Tendencias 12 Meses",
+    subtitle: "Analiza liquidaciones mensuales, picos de producción y top talleres satélite",
+    durationLabel: "0:23",
+    videoUrl: `${R2_BASE}/coretextil_ep10_reportes_contables_1080p.mp4`,
+    highlights: [
+      "Consolidado automático de los últimos 12 meses pagados y prendas liquidadas",
+      "Gráfico de tendencia mensual para identificar temporadas pico",
+      "Ranking de talleres satélite más cumplidores y productivos",
+    ],
+  },
+  acceso_sso: {
+    id: "acceso_sso",
+    title: "Guía: Invitaciones y Acceso 1 Clic (Google SSO)",
+    subtitle: "Entra en menos de 10 segundos con tu cuenta Google y trazabilidad real",
+    durationLabel: "0:23",
+    videoUrl: `${R2_BASE}/coretextil_ep23_invitaciones_google_sso_1080p.mp4`,
+    highlights: [
+      "Abre el enlace de invitación que te envían por WhatsApp",
+      "Pulsa Continuar con Google sin recordar contraseñas ni llenar formularios",
+      "Accede directo a tu rol con Cuaderno IA, Billetera y Escáner QR listos",
+    ],
+  },
+  soporte: {
+    id: "soporte",
+    title: "Guía: Centro de Soporte Técnico Integrado",
+    subtitle: "Reporta fallas, pide capacitaciones o propone mejoras sin salir de la app",
+    durationLabel: "0:23",
+    videoUrl: `${R2_BASE}/coretextil_ep24_soporte_integrado_1080p.mp4`,
+    highlights: [
+      "Clasifica tu solicitud como falla técnica, sugerencia o capacitación",
+      "Envía tu ticket con el contexto automático de tu cuenta y rol",
+      "Haz seguimiento en línea a cada respuesta del equipo CoreTextil",
+    ],
+  },
+  pwa_seguridad: {
+    id: "pwa_seguridad",
+    title: "Guía: App PWA Instalable y Seguridad RLS",
+    subtitle: "Instala CoreTextil sin Play Store y protege tus datos con aislamiento Multi-Tenant",
+    durationLabel: "0:22",
+    videoUrl: `${R2_BASE}/coretextil_ep25_pwa_seguridad_rls_1080p.mp4`,
+    highlights: [
+      "Instala CoreTextil en Android o iPhone directo desde el navegador",
+      "Aislamiento estricto RLS: tus precios, fichas y billetera son privados",
+      "Exporta tus reportes, PDFs y respaldos cuando lo necesites",
     ],
   },
 };

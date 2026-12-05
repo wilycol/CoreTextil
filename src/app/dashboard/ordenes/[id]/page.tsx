@@ -144,6 +144,7 @@ export default async function OrderDetailPage({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <VideoGuideButton guideId="gemelo_2d" variant="compact" label="🎬 Guía Gemelo 2D" />
+          <VideoGuideButton guideId="liquidacion" variant="compact" label="🎬 Guía Liquidación" />
           {isBrandOwner && (
             <DeleteOrderButton
               orderId={o.id}

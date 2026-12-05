@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import GoogleButton from "./GoogleButton";
 import Logo from "@/components/Logo";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export default async function LoginPage({
   searchParams,
@@ -40,7 +41,10 @@ export default async function LoginPage({
           de Google. Así cada pieza marcada queda trazada a una persona real.
         </p>
         <GoogleButton nextUrl={nextUrl} />
-        <p className="mt-6 text-center text-xs text-slate-500">
+        <div className="mt-4 flex justify-center">
+          <VideoGuideButton guideId="acceso_sso" label="🎬 ¿Primera vez? Mira cómo entrar en 10 seg" />
+        </div>
+        <p className="mt-5 text-center text-xs text-slate-500">
           Piloto de 60 días sin costo para marcas de Cúcuta y Norte de Santander.
         </p>
       </div>

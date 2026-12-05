@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import TallerClient from "./TallerClient";
 import Link from "next/link";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 export const dynamic = "force-dynamic";
 
@@ -26,19 +27,22 @@ export default async function MiTallerPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <div className="mb-8 flex items-center justify-between">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-100">Configuración "Mi Taller"</h1>
           <p className="mt-1 text-slate-400">
             Formaliza tu organización. Define tu capacidad instalada y costos fijos.
           </p>
         </div>
-        <Link
-          href="/dashboard/satelite/simulador"
-          className="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white transition hover:bg-emerald-500"
-        >
-          Simulador de Rentabilidad
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <VideoGuideButton guideId="cuadrilla" />
+          <Link
+            href="/dashboard/satelite/simulador"
+            className="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white transition hover:bg-emerald-500"
+          >
+            Simulador de Rentabilidad
+          </Link>
+        </div>
       </div>
 
       <TallerClient initialData={costProfile} />

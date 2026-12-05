@@ -1,6 +1,7 @@
 import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import { formatCop } from "@/lib/cop";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 type MonthRow = {
   key: string; // "2026-09"
@@ -122,11 +123,16 @@ export default async function ReportsPage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <h1 className="text-2xl font-bold">Reportes contables</h1>
-      <p className="mt-1 text-slate-400">
-        Últimos 12 meses: lo pagado por corte a tus satélites, órdenes
-        liquidadas y tickets de faltantes resueltos.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Reportes contables</h1>
+          <p className="mt-1 text-slate-400">
+            Últimos 12 meses: lo pagado por corte a tus satélites, órdenes
+            liquidadas y tickets de faltantes resueltos.
+          </p>
+        </div>
+        <VideoGuideButton guideId="reportes" />
+      </div>
 
       {/* Resumen */}
       <div className="mt-6 grid gap-3 sm:grid-cols-4">

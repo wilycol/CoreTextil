@@ -3,6 +3,7 @@ import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import type { ProductionOrdersRow } from "@/lib/db.types";
 import { formatCop } from "@/lib/cop";
+import VideoGuideButton from "@/components/VideoGuideButton";
 
 const STATUS_LABEL: Record<string, { text: string; cls: string }> = {
   draft: { text: "Borrador", cls: "bg-slate-800 text-slate-300" },
@@ -26,16 +27,19 @@ export default async function OrdersPage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Órdenes de corte</h1>
-        {isBrand && (
-          <Link
-            href="/dashboard/ordenes/nueva"
-            className="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-500"
-          >
-            + Nueva orden
-          </Link>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <VideoGuideButton guideId="negociacion" />
+          {isBrand && (
+            <Link
+              href="/dashboard/ordenes/nueva"
+              className="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-500"
+            >
+              + Nueva orden
+            </Link>
+          )}
+        </div>
       </div>
 
       {rows.length === 0 ? (
