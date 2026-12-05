@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
+import { DEFAULT_TIME_ZONE, resolveDeviceTimeZone } from "@/lib/fieldChatTypes";
 import { createSupportTicket, updateTicketStatus } from "./actions";
 
 type Ticket = {
@@ -38,6 +39,11 @@ export default function SoporteClient({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const [userTimeZone, setUserTimeZone] = useState<string>(DEFAULT_TIME_ZONE);
+
+  useEffect(() => {
+    setUserTimeZone(resolveDeviceTimeZone());
+  }, []);
 
   const isSuperAdmin = userRole === "superadmin";
 
@@ -340,8 +346,8 @@ export default function SoporteClient({
                 <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-900">
                   <span suppressHydrationWarning>
                     Por: {t.user_name} ({t.user_email}) ·{" "}
-                    {new Date(t.created_at).toLocaleString("es-CO", {
-                      timeZone: "America/Bogota",
+                    {new Date(t.created_at).toLocaleString("es", {
+                      timeZone: userTimeZone,
                       dateStyle: "short",
                       timeStyle: "short",
                     })}

@@ -13,8 +13,13 @@ import {
   buildDefaultProfileForUser,
   computeDaySummary,
   computeOperationTiming,
-  getColombiaDateStr,
-  getColombiaTimeLabel,
+  DEFAULT_TIME_ZONE,
+  getLocalDateStr,
+  getLocalTimeLabel,
+  isValidTimeZone,
+  LATAM_TIMEZONE_OPTIONS,
+  resolveDeviceTimeZone,
+  resolveEffectiveTimeZone,
   sanitizeDateStr,
   sanitizeInheritedLegacyProfile,
   type ActiveOperationTimer,
@@ -175,7 +180,7 @@ function findMatchingLot(lots: FieldLot[], lotId?: string, lotName?: string): Fi
 function applyActionsToState(
   prev: FieldNotebookState,
   actions: FieldNotebookAction[],
-  ctx: { todayDate: string; timeLabel: string; attachedPhoto: string | null }
+  ctx: { todayDate: string; timeLabel: string; timeZone: string; attachedPhoto: string | null }
 ): { nextState: FieldNotebookState; summaries: AppliedActionSummary[] } {
   const lots = [...prev.lots];
   const operations = [...prev.operations];
@@ -387,7 +392,10 @@ function applyActionsToState(
         activeTimers.splice(matchedTimerIdx, 1);
       }
 
-      const timing = computeOperationTiming(startedAt, completedAt, units, profile);
+      const timing = computeOperationTiming(startedAt, completedAt, units, {
+        ...profile,
+        timeZone: resolveEffectiveTimeZone(profile.timeZone, ctx.timeZone),
+      });
       const rateCop = typeof act.rateCop === "number" && act.rateCop > 0 ? Math.round(act.rateCop) : null;
       const totalCop = rateCop !== null ? Math.round(rateCop * units) : 0;
 
@@ -562,6 +570,13 @@ function applyActionsToState(
     }
 
     if (act.type === "UPDATE_PROFILE") {
+      const requestedTz = act.timeZone?.trim();
+      const nextTimeZone =
+        requestedTz === "auto" || requestedTz === ""
+          ? undefined
+          : isValidTimeZone(requestedTz)
+            ? requestedTz
+            : profile.timeZone;
       profile = {
         ...profile,
         operatorName: act.operatorName?.trim() || profile.operatorName,
@@ -570,11 +585,12 @@ function applyActionsToState(
         lunchStart: act.lunchStart?.trim() || profile.lunchStart,
         lunchEnd: act.lunchEnd?.trim() || profile.lunchEnd,
         afternoonEnd: act.afternoonEnd?.trim() || profile.afternoonEnd,
+        timeZone: nextTimeZone,
       };
       summaries.push({
         type: "UPDATE_PROFILE",
         label: `👤 Ficha actualizada: ${profile.operatorName} & ${profile.assistantName}`,
-        detail: `Horario ${profile.morningStart}–${profile.lunchStart} / ${profile.lunchEnd}–${profile.afternoonEnd} (almuerzo descontado en SAM)`,
+        detail: `Horario ${profile.morningStart}–${profile.lunchStart} / ${profile.lunchEnd}–${profile.afternoonEnd} · Zona: ${profile.timeZone || ctx.timeZone}`,
       });
       continue;
     }
@@ -674,7 +690,13 @@ export default function FieldNotebookChat({
   const recTimerRef = useRef<number | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
-  const todayDate = getColombiaDateStr();
+  const [deviceTimeZone, setDeviceTimeZone] = useState<string>(DEFAULT_TIME_ZONE);
+  const persona: OperatorPersonaProfile = {
+    ...defaultProfile,
+    ...(state.profile ?? {}),
+  };
+  const effectiveTimeZone = resolveEffectiveTimeZone(persona.timeZone, deviceTimeZone);
+  const todayDate = getLocalDateStr(new Date(), effectiveTimeZone);
   const [reportDate, setReportDate] = useState<string>(todayDate);
   const summary = useMemo(() => computeDaySummary(state, todayDate), [state, todayDate]);
   const reportSummary = useMemo(
@@ -689,18 +711,20 @@ export default function FieldNotebookChat({
     [state.customRecipes, includeAbbieCatalog]
   );
   const activeTimers = state.activeTimers ?? [];
-  const persona: OperatorPersonaProfile = {
-    ...defaultProfile,
-    ...(state.profile ?? {}),
-  };
   const selectedLot = useMemo(
     () => state.lots.find((l) => l.id === selectedLotId) ?? null,
     [state.lots, selectedLotId]
   );
 
-  // Hidratación segura desde localStorage solo en cliente (evita React Hydration #418 en SSR)
+  // Hidratación segura desde localStorage + detección automática de zona horaria del dispositivo
+  // solo en cliente (evita React Hydration #418 entre SSR en UTC y celular en cualquier país LATAM)
   useEffect(() => {
-    setState(loadChatState(storageKey, userContext));
+    const detectedTz = resolveDeviceTimeZone();
+    setDeviceTimeZone(detectedTz);
+    const loaded = loadChatState(storageKey, userContext);
+    setState(loaded);
+    const resolvedTz = resolveEffectiveTimeZone(loaded.profile?.timeZone, detectedTz);
+    setReportDate(getLocalDateStr(new Date(), resolvedTz));
     setLocalHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
@@ -891,8 +915,8 @@ export default function FieldNotebookChat({
     setInputText("");
     setPendingPhoto(null);
 
-    const nowDate = getColombiaDateStr();
-    const nowTime = getColombiaTimeLabel();
+    const nowDate = getLocalDateStr(new Date(), effectiveTimeZone);
+    const nowTime = getLocalTimeLabel(new Date(), effectiveTimeZone);
 
     const userMsgId = makeId("msg_u");
     const userMsg: FieldChatMessage = {
@@ -931,6 +955,7 @@ export default function FieldNotebookChat({
           imageBase64: photoPayload?.base64 || undefined,
           imageMimeType: photoPayload?.mimeType || undefined,
           operatorMachine: state.primaryMachine,
+          timeZone: effectiveTimeZone,
           todayDate: nowDate,
           lots: lightweightLots,
           operations: lightweightOps,
@@ -948,6 +973,9 @@ export default function FieldNotebookChat({
         ok?: boolean;
         error?: string;
         data?: {
+          resolvedTimeZone?: string;
+          serverTodayDate?: string;
+          serverTimeLabel?: string;
           transcript?: string | null;
           reply: string;
           actions: FieldNotebookAction[];
@@ -980,6 +1008,10 @@ export default function FieldNotebookChat({
       }
 
       const data = json.data;
+      const authoritativeTz = resolveEffectiveTimeZone(data.resolvedTimeZone, effectiveTimeZone);
+      const authoritativeDate = sanitizeDateStr(data.serverTodayDate, nowDate);
+      const authoritativeTime =
+        data.serverTimeLabel || getLocalTimeLabel(new Date(), authoritativeTz);
 
       setState((prev) => {
         // Actualizar el mensaje del usuario con la transcripción real de su nota de voz
@@ -993,8 +1025,9 @@ export default function FieldNotebookChat({
           { ...prev, messages: messagesWithTranscript },
           data.actions || [],
           {
-            todayDate: nowDate,
-            timeLabel: getColombiaTimeLabel(),
+            todayDate: authoritativeDate,
+            timeLabel: authoritativeTime,
+            timeZone: authoritativeTz,
             attachedPhoto: photoPayload?.dataUrl ?? null,
           }
         );
@@ -1003,8 +1036,8 @@ export default function FieldNotebookChat({
           id: makeId("msg_a"),
           role: "assistant",
           text: data.reply,
-          timeLabel: getColombiaTimeLabel(),
-          date: nowDate,
+          timeLabel: authoritativeTime,
+          date: authoritativeDate,
           appliedActions: summaries,
           missingDataHints: data.missingDataHints || [],
         };
@@ -2207,6 +2240,32 @@ export default function FieldNotebookChat({
                   }
                   className="w-full rounded-xl border border-emerald-500/40 bg-slate-950 px-3 py-2 text-slate-100"
                 />
+              </label>
+              <label className="col-span-2 space-y-1">
+                <span className="font-bold text-cyan-300">
+                  🌐 Zona horaria (activa: {effectiveTimeZone})
+                </span>
+                <select
+                  value={persona.timeZone || ""}
+                  onChange={(e) => {
+                    const nextTz = e.target.value || undefined;
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...persona, timeZone: nextTz },
+                    }));
+                    const resolved = resolveEffectiveTimeZone(nextTz, deviceTimeZone);
+                    setReportDate(getLocalDateStr(new Date(), resolved));
+                  }}
+                  className="w-full rounded-xl border border-cyan-500/40 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-400 focus:outline-none"
+                >
+                  {LATAM_TIMEZONE_OPTIONS.map((opt) => (
+                    <option key={opt.value || "auto"} value={opt.value}>
+                      {opt.value === ""
+                        ? `🌐 Automática del dispositivo (${deviceTimeZone})`
+                        : opt.label}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
 

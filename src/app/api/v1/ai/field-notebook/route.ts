@@ -9,8 +9,13 @@ import {
 import {
   buildExactFinancialLedger,
   DEFAULT_OPERATOR_PROFILE,
-  formatColombiaFullDate,
+  DEFAULT_TIME_ZONE,
+  formatFullDateEs,
+  getLocalDateStr,
+  getLocalTimeLabel,
   getPreviousDateStr,
+  isValidTimeZone,
+  resolveEffectiveTimeZone,
   type ActiveOperationTimer,
   type CustomModelRecipe,
   type FieldChatMessage,
@@ -51,7 +56,7 @@ REALIDAD DEL TALLER QUE DEBES DOMINAR:
    - CONJUNTOS NUEVOS NO DEFINIDOS: Si el operario trae un conjunto nuevo que aún NO tiene receta guardada, avísale con naturalidad que aún no tiene receta guardada en su tarifario personal, pídele las operaciones y precios de su máquina (sin inventar), y cuando las confirme emite SAVE_CUSTOM_RECIPE para guardarlo permanentemente en su base personal!
    - CERO ARITMÉTICA MENTAL Y CERO CÁLCULO MENTAL DE CALENDARIO:
      * Cuando des totales o subtotales de lo ya registrado, CITA SIEMPRE las cifras exactas del bloque "LIBRO CONTABLE EXACTO CALCULADO POR CÓDIGO". NUNCA inventes sumas ni digas un total distinto al libro contable.
-     * Cuando menciones el día de la semana o la fecha de hoy, ayer o cualquier registro, CITA SIEMPRE el día de la semana y fecha exactos entregados por código en el contexto (PROHIBIDO calcular o adivinar días de la semana de memoria).
+     * Cuando menciones el día de la semana, la fecha o la hora local actual de hoy, ayer o cualquier registro, CITA SIEMPRE la zona horaria, día de la semana, fecha y hora exacta entregados por código en el contexto (PROHIBIDO calcular o adivinar días de la semana u horas de memoria).
      * PROHIBIDO mencionar en tu respuesta una operación como "sumada" o "registrada" si NO existe ya en el libro contable ni estás emitiendo su LOG_OPERATION en el array "actions" de este mismo turno.
    - FECHAS RETROACTIVAS: Si dice "ayer hice..." o indica una fecha, coloca "date": "<YYYY-MM-DD>" en LOG_OPERATION y OPEN_LOT.
    - Si el operario dice el precio explícitamente, usa SIEMPRE ese precio. Si corrige tarifa o unidades ya guardadas, usa UPDATE_OPERATION_RATE / UPDATE_OPERATION_UNITS con el operationId exacto.
@@ -81,7 +86,7 @@ FORMATO DE SALIDA — RESPONDE ÚNICAMENTE JSON VÁLIDO (sin bloques markdown \`
     // UPDATE_OPERATION_UNITS: { "type": "UPDATE_OPERATION_UNITS", "operationId": "...", "lotName": "...", "processName": "...", "units": 22 }
     // LOG_NOVELTY: { "type": "LOG_NOVELTY", "lotId": "...", "lotName": "...", "description": "...", "affectedUnits": 2 | null, "date": "YYYY-MM-DD (opcional)" }
     // SAVE_CUSTOM_RECIPE: { "type": "SAVE_CUSTOM_RECIPE", "modelKey": "MODELO", "displayName": "CONJUNTO CREPE", "fabric": "Crepé", "machine": "Plana", "operations": [{ "operationName": "...", "part": "pantalón", "rateCop": 1000 }], "notes": "..." }
-    // UPDATE_PROFILE: { "type": "UPDATE_PROFILE", "operatorName": "Nombre", "assistantName": "CoreTextil IA", "morningStart": "08:00", "lunchStart": "12:00", "lunchEnd": "13:00", "afternoonEnd": "17:00" }
+    // UPDATE_PROFILE: { "type": "UPDATE_PROFILE", "operatorName": "Nombre", "assistantName": "CoreTextil IA", "morningStart": "08:00", "lunchStart": "12:00", "lunchEnd": "13:00", "afternoonEnd": "17:00", "timeZone": "America/Montevideo (IANA opcional o \"auto\")" }
   ],
   "missingDataHints": ["Lista corta de datos pendientes por completar hoy"]
 }`;
@@ -89,7 +94,9 @@ FORMATO DE SALIDA — RESPONDE ÚNICAMENTE JSON VÁLIDO (sin bloques markdown \`
 function buildContextBlock(params: {
   persona: OperatorPersonaProfile;
   operatorMachine: string;
+  timeZone: string;
   todayDate: string;
+  currentTimeLabel: string;
   lots: FieldLot[];
   operations: FieldOperation[];
   novelties: FieldNovelty[];
@@ -101,7 +108,9 @@ function buildContextBlock(params: {
   const {
     persona,
     operatorMachine,
+    timeZone,
     todayDate,
+    currentTimeLabel,
     lots,
     operations,
     novelties,
@@ -121,7 +130,7 @@ function buildContextBlock(params: {
   ];
   for (const d of ledger.byDate.slice(0, 7)) {
     ledgerLines.push(
-      `• Fecha ${formatColombiaFullDate(d.date)} (${d.date}): TOTAL EXACTO = $${d.totalCop.toLocaleString("es-CO")} COP (${d.opCount} ops)`
+      `• Fecha ${formatFullDateEs(d.date)} (${d.date}): TOTAL EXACTO = $${d.totalCop.toLocaleString("es-CO")} COP (${d.opCount} ops)`
     );
     for (const lotEntry of d.byLot) {
       const opsDetail = lotEntry.ops
@@ -189,8 +198,10 @@ function buildContextBlock(params: {
 - Tu nombre como aliada contadora en planta: ${persona.assistantName}
 - Máquina principal habitual: ${operatorMachine}
 - Horario laboral habitual: ${persona.morningStart}–${persona.lunchStart} y ${persona.lunchEnd}–${persona.afternoonEnd} (el almuerzo ${persona.lunchStart}–${persona.lunchEnd} se descuenta automáticamente de los cronómetros SAM)
-- Fecha local HOY (Colombia — CITA ESTE DÍA EXACTO): ${formatColombiaFullDate(todayDate)} (${todayDate})
-- Fecha local AYER (Colombia, usar si dice "ayer"): ${formatColombiaFullDate(yesterdayDate)} (${yesterdayDate})
+- Zona horaria activa del operario (IANA): ${timeZone}
+- Fecha local HOY (${timeZone} — CITA ESTE DÍA EXACTO): ${formatFullDateEs(todayDate)} (${todayDate})
+- Hora local actual EXACTA (${timeZone}): ${currentTimeLabel}
+- Fecha local AYER (${timeZone}, usar si dice "ayer"): ${formatFullDateEs(yesterdayDate)} (${yesterdayDate})
 - Total ganado HOY (calculado exacto por código): $${totalToday.toLocaleString("es-CO")} COP (${todayOps.length} operaciones hoy)
 - Solicitud explícita de reporte final: ${requestReport ? "SÍ — cita las cifras exactas del libro contable y pregunta solo lo faltante" : "NO"}
 
@@ -405,10 +416,6 @@ export async function POST(request: Request) {
       : includeAbbieCatalog
         ? "Fileteadora"
         : "Plana";
-  const todayDate =
-    typeof body.todayDate === "string" && body.todayDate.trim()
-      ? body.todayDate.trim()
-      : new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
   const lots = Array.isArray(body.lots) ? (body.lots as FieldLot[]) : [];
   const operations = Array.isArray(body.operations) ? (body.operations as FieldOperation[]) : [];
@@ -432,7 +439,21 @@ export async function POST(request: Request) {
     lunchStart: rawPersona.lunchStart?.trim() || DEFAULT_OPERATOR_PROFILE.lunchStart,
     lunchEnd: rawPersona.lunchEnd?.trim() || DEFAULT_OPERATOR_PROFILE.lunchEnd,
     afternoonEnd: rawPersona.afternoonEnd?.trim() || DEFAULT_OPERATOR_PROFILE.afternoonEnd,
+    timeZone: isValidTimeZone(rawPersona.timeZone) ? rawPersona.timeZone.trim() : undefined,
   };
+
+  // Reloj autoritativo del servidor proyectado a la zona horaria IANA del operario
+  // (prioridad: perfil manual -> zona autodetectada del dispositivo -> America/Bogota).
+  const deviceTimeZone = typeof body.timeZone === "string" ? body.timeZone : undefined;
+  const effectiveTimeZone = resolveEffectiveTimeZone(
+    persona.timeZone,
+    deviceTimeZone,
+    DEFAULT_TIME_ZONE
+  );
+  const serverNow = new Date();
+  const todayDate = getLocalDateStr(serverNow, effectiveTimeZone);
+  const currentTimeLabel = getLocalTimeLabel(serverNow, effectiveTimeZone);
+
   const history = Array.isArray(body.history) ? (body.history as FieldChatMessage[]) : [];
 
   const dbGarments = await loadOperatorGarmentCatalog();
@@ -445,7 +466,9 @@ export async function POST(request: Request) {
   const contextBlock = buildContextBlock({
     persona,
     operatorMachine,
+    timeZone: effectiveTimeZone,
     todayDate,
+    currentTimeLabel,
     lots,
     operations,
     novelties,
@@ -520,6 +543,9 @@ export async function POST(request: Request) {
 
     return ok({
       modelUsed,
+      resolvedTimeZone: effectiveTimeZone,
+      serverTodayDate: todayDate,
+      serverTimeLabel: currentTimeLabel,
       transcript: typeof parsed.transcript === "string" && parsed.transcript.trim() ? parsed.transcript.trim() : null,
       reply:
         typeof parsed.reply === "string" && parsed.reply.trim()

@@ -5,8 +5,14 @@ import {
   computeDaySummary,
   computeOperationTiming,
   DEFAULT_OPERATOR_PROFILE,
+  DEFAULT_TIME_ZONE,
   formatColombiaFullDate,
+  formatFullDateEs,
+  getLocalDateStr,
+  getLocalTimeLabel,
   getPreviousDateStr,
+  isValidTimeZone,
+  resolveEffectiveTimeZone,
   sanitizeDateStr,
   sanitizeInheritedLegacyProfile,
 } from "@/lib/fieldChatTypes";
@@ -273,5 +279,80 @@ describe("Field Notebook IA — Timing, Lunch SAM, Exact Ledger & ABBIE Recipes"
     expect(privatePrompt).not.toContain("ANTONELLA");
     expect(privatePrompt).not.toContain("MEILIN");
     expect(mergeModelRecipes([], [])).toHaveLength(0);
+  });
+
+  it("resolves exact local date, Spanish weekday, and HH:mm across LATAM timezones (Colombia, Venezuela, Uruguay, México)", () => {
+    // Instante UTC crítico de cambio de medianoche: 2026-12-06T03:30:00Z
+    // - Uruguay (UTC-3):   2026-12-06 00:30 (domingo)
+    // - Venezuela (UTC-4): 2026-12-05 23:30 (sábado)
+    // - Colombia (UTC-5):  2026-12-05 22:30 (sábado)
+    // - México (UTC-6):    2026-12-05 21:30 (sábado)
+    const utcInstant = new Date("2026-12-06T03:30:00.000Z");
+
+    const uyDate = getLocalDateStr(utcInstant, "America/Montevideo");
+    expect(uyDate).toBe("2026-12-06");
+    expect(getLocalTimeLabel(utcInstant, "America/Montevideo")).toBe("00:30");
+    expect(formatFullDateEs(uyDate)).toBe("domingo, 6 de diciembre de 2026");
+
+    const veDate = getLocalDateStr(utcInstant, "America/Caracas");
+    expect(veDate).toBe("2026-12-05");
+    expect(getLocalTimeLabel(utcInstant, "America/Caracas")).toBe("23:30");
+    expect(formatFullDateEs(veDate)).toBe("sábado, 5 de diciembre de 2026");
+
+    const coDate = getLocalDateStr(utcInstant, "America/Bogota");
+    expect(coDate).toBe("2026-12-05");
+    expect(getLocalTimeLabel(utcInstant, "America/Bogota")).toBe("22:30");
+    expect(formatFullDateEs(coDate)).toBe("sábado, 5 de diciembre de 2026");
+
+    const mxDate = getLocalDateStr(utcInstant, "America/Mexico_City");
+    expect(mxDate).toBe("2026-12-05");
+    expect(getLocalTimeLabel(utcInstant, "America/Mexico_City")).toBe("21:30");
+  });
+
+  it("deducts lunch accurately in Uruguay and Venezuela timezones and enforces 3-layer TZ priority", () => {
+    // Uruguay (UTC-3): 11:30 -> 14:00 local = 150 min - 90 min almuerzo (12:00-13:30) = 60 min netos
+    const uyTiming = computeOperationTiming(
+      "2026-12-05T11:30:00-03:00",
+      "2026-12-05T14:00:00-03:00",
+      24,
+      { lunchStart: "12:00", lunchEnd: "13:30", timeZone: "America/Montevideo" }
+    );
+    expect(uyTiming.lunchDeductedMinutes).toBe(90);
+    expect(uyTiming.durationMinutes).toBe(60);
+    expect(uyTiming.minutesPerUnit).toBe(2.5);
+
+    // Venezuela (UTC-4): 11:30 -> 14:00 local = 150 min - 60 min almuerzo (12:00-13:00) = 90 min netos
+    const veTiming = computeOperationTiming(
+      "2026-12-05T11:30:00-04:00",
+      "2026-12-05T14:00:00-04:00",
+      30,
+      { lunchStart: "12:00", lunchEnd: "13:00", timeZone: "America/Caracas" }
+    );
+    expect(veTiming.lunchDeductedMinutes).toBe(60);
+    expect(veTiming.durationMinutes).toBe(90);
+    expect(veTiming.minutesPerUnit).toBe(3);
+
+    // Validación y prioridad de zona: perfil manual > dispositivo > fallback Colombia
+    expect(isValidTimeZone("America/Montevideo")).toBe(true);
+    expect(isValidTimeZone("America/Caracas")).toBe(true);
+    expect(isValidTimeZone("Mars/Olympus")).toBe(false);
+    expect(isValidTimeZone("")).toBe(false);
+
+    expect(resolveEffectiveTimeZone("America/Montevideo", "America/Caracas")).toBe("America/Montevideo");
+    expect(resolveEffectiveTimeZone(undefined, "America/Caracas")).toBe("America/Caracas");
+    expect(resolveEffectiveTimeZone("Invalid/Zone", "Also/Invalid")).toBe(DEFAULT_TIME_ZONE);
+
+    // sanitizeInheritedLegacyProfile preserva zona horaria válida y descarta inválida
+    const keptTz = sanitizeInheritedLegacyProfile({
+      profile: { operatorName: "Sofía", assistantName: "CoreTextil IA", timeZone: "America/Montevideo" },
+      accountFullName: "Sofía Techera",
+    });
+    expect(keptTz.timeZone).toBe("America/Montevideo");
+
+    const badTz = sanitizeInheritedLegacyProfile({
+      profile: { operatorName: "Sofía", assistantName: "CoreTextil IA", timeZone: "Not/A_Zone" },
+      accountFullName: "Sofía Techera",
+    });
+    expect(badTz.timeZone).toBeUndefined();
   });
 });

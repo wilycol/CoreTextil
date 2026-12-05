@@ -64,6 +64,28 @@ export interface FieldNovelty {
   photo?: string | null;
 }
 
+export const DEFAULT_TIME_ZONE = "America/Bogota";
+
+export const LATAM_TIMEZONE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "", label: "🌐 Automática (zona del dispositivo)" },
+  { value: "America/Bogota", label: "🇨🇴 Colombia (Bogotá, UTC-5)" },
+  { value: "America/Caracas", label: "🇻🇪 Venezuela (Caracas, UTC-4)" },
+  { value: "America/Montevideo", label: "🇺🇾 Uruguay (Montevideo, UTC-3)" },
+  { value: "America/Argentina/Buenos_Aires", label: "🇦🇷 Argentina (Buenos Aires, UTC-3)" },
+  { value: "America/Santiago", label: "🇨🇱 Chile (Santiago, UTC-4/-3)" },
+  { value: "America/Lima", label: "🇵🇪 Perú (Lima, UTC-5)" },
+  { value: "America/Guayaquil", label: "🇪🇨 Ecuador (Guayaquil, UTC-5)" },
+  { value: "America/Mexico_City", label: "🇲🇽 México (CDMX, UTC-6)" },
+  { value: "America/La_Paz", label: "🇧🇴 Bolivia (La Paz, UTC-4)" },
+  { value: "America/Asuncion", label: "🇵🇾 Paraguay (Asunción, UTC-4/-3)" },
+  { value: "America/Panama", label: "🇵🇦 Panamá (UTC-5)" },
+  { value: "America/Costa_Rica", label: "🇨🇷 Costa Rica (UTC-6)" },
+  { value: "America/Santo_Domingo", label: "🇩🇴 Rep. Dominicana (UTC-4)" },
+  { value: "America/Guatemala", label: "🇬🇹 Guatemala (UTC-6)" },
+  { value: "America/New_York", label: "🇺🇸 EE. UU. Este (UTC-5/-4)" },
+  { value: "Europe/Madrid", label: "🇪🇸 España (Madrid, UTC+1/+2)" },
+];
+
 export interface OperatorPersonaProfile {
   operatorName: string;   // ej. "Wily"
   assistantName: string;  // ej. "Beatriz"
@@ -71,6 +93,7 @@ export interface OperatorPersonaProfile {
   lunchStart: string;     // "12:00"
   lunchEnd: string;       // "13:30"
   afternoonEnd: string;   // "18:00"
+  timeZone?: string;      // IANA opcional (ej. "America/Montevideo"); vacío = autodetección del dispositivo
 }
 
 export const DEFAULT_OPERATOR_PROFILE: OperatorPersonaProfile = {
@@ -120,6 +143,7 @@ export function sanitizeInheritedLegacyProfile(params: {
     lunchStart: raw.lunchStart?.trim() || fallback.lunchStart,
     lunchEnd: raw.lunchEnd?.trim() || fallback.lunchEnd,
     afternoonEnd: raw.afternoonEnd?.trim() || fallback.afternoonEnd,
+    timeZone: isValidTimeZone(raw.timeZone) ? raw.timeZone.trim() : undefined,
   };
 
   if (params.allowLegacyOwnerDefaults) return merged;
@@ -147,6 +171,7 @@ export function sanitizeInheritedLegacyProfile(params: {
     lunchStart: hasLegacySchedule && !params.hasUserOperations ? fallback.lunchStart : merged.lunchStart,
     lunchEnd: hasLegacySchedule && !params.hasUserOperations ? fallback.lunchEnd : merged.lunchEnd,
     afternoonEnd: hasLegacySchedule && !params.hasUserOperations ? fallback.afternoonEnd : merged.afternoonEnd,
+    timeZone: merged.timeZone,
   };
 }
 
@@ -289,6 +314,7 @@ export type FieldNotebookAction =
       lunchStart?: string;
       lunchEnd?: string;
       afternoonEnd?: string;
+      timeZone?: string;
     };
 
 export interface FieldNotebookState {
@@ -309,25 +335,90 @@ function parseHhMmToMinutes(hhmm: string | undefined, fallbackMin: number): numb
   return h * 60 + m;
 }
 
-/** Convierte un timestamp UTC/ISO a minutos desde medianoche hora Colombia (UTC-5 fijo, sin DST). */
-function getColombiaMinutesOfDay(ms: number): { dayIndex: number; minuteOfDay: number } {
-  const colMs = ms - 5 * 60 * 60 * 1000;
-  const totalMin = Math.floor(colMs / 60000);
-  const dayIndex = Math.floor(totalMin / 1440);
-  const minuteOfDay = ((totalMin % 1440) + 1440) % 1440;
-  return { dayIndex, minuteOfDay };
+/** Valida si un string es un identificador IANA válido (ej. "America/Montevideo", "America/Caracas"). */
+export function isValidTimeZone(tz?: string | null): tz is string {
+  if (typeof tz !== "string") return false;
+  const clean = tz.trim();
+  if (!clean) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: clean });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Detecta la zona horaria IANA del dispositivo actual sin pedir permisos (fallback seguro a America/Bogota). */
+export function resolveDeviceTimeZone(fallback: string = DEFAULT_TIME_ZONE): string {
+  try {
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (isValidTimeZone(detected)) return detected;
+  } catch {
+    // fallback
+  }
+  return isValidTimeZone(fallback) ? fallback : DEFAULT_TIME_ZONE;
+}
+
+/** Resuelve la zona efectiva con prioridad: perfil manual > dispositivo > fallback seguro. */
+export function resolveEffectiveTimeZone(
+  preferred?: string | null,
+  deviceTz?: string | null,
+  fallback: string = DEFAULT_TIME_ZONE
+): string {
+  if (isValidTimeZone(preferred)) return preferred.trim();
+  if (isValidTimeZone(deviceTz)) return deviceTz.trim();
+  return isValidTimeZone(fallback) ? fallback : DEFAULT_TIME_ZONE;
+}
+
+/**
+ * Convierte un timestamp UTC/ISO a fecha calendario (YYYY-MM-DD) y minutos desde medianoche
+ * en cualquier zona horaria IANA (soporta Colombia, Venezuela, Uruguay, México, Chile con DST, etc.).
+ */
+export function getZonedMinutesOfDay(
+  ms: number,
+  timeZone: string = DEFAULT_TIME_ZONE
+): { dayKey: string; minuteOfDay: number } {
+  const safeTz = resolveEffectiveTimeZone(timeZone);
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: safeTz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(ms));
+
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+    const year = get("year");
+    const month = get("month");
+    const day = get("day");
+    const hour = Number(get("hour")) % 24;
+    const minute = Number(get("minute"));
+    return {
+      dayKey: `${year}-${month}-${day}`,
+      minuteOfDay: hour * 60 + minute,
+    };
+  } catch {
+    const colMs = ms - 5 * 60 * 60 * 1000;
+    const d = new Date(colMs);
+    const dayKey = d.toISOString().slice(0, 10);
+    const minuteOfDay = d.getUTCHours() * 60 + d.getUTCMinutes();
+    return { dayKey, minuteOfDay };
+  }
 }
 
 /**
  * Calcula duración exacta y métricas de ritmo (SAM real y uds/hora) en código puro,
- * descontando automáticamente la pausa de almuerzo (ej. 12:00–13:30 hora Colombia)
- * cuando el trabajo cruza el mediodía.
+ * descontando automáticamente la pausa de almuerzo en la zona horaria real del operario
+ * (Colombia, Venezuela, Uruguay, México, Chile, etc.) cuando el trabajo cruza el mediodía.
  */
 export function computeOperationTiming(
   startedAt: string | null | undefined,
   completedAt: string,
   units: number,
-  schedule?: Pick<OperatorPersonaProfile, "lunchStart" | "lunchEnd">
+  schedule?: Pick<OperatorPersonaProfile, "lunchStart" | "lunchEnd"> & { timeZone?: string }
 ): {
   durationMinutes: number | null;
   minutesPerUnit: number | null;
@@ -348,16 +439,17 @@ export function computeOperationTiming(
     return { durationMinutes: null, minutesPerUnit: null, unitsPerHour: null, lunchDeductedMinutes: 0 };
   }
 
-  // Descuento automático de pausa de almuerzo si inicio y fin caen en el mismo día Colombia
+  // Descuento automático de pausa de almuerzo si inicio y fin caen en el mismo día local del operario
   let lunchDeductedMinutes = 0;
   const lunchStartMin = parseHhMmToMinutes(schedule?.lunchStart, 12 * 60);
   const lunchEndMin = parseHhMmToMinutes(schedule?.lunchEnd, 13 * 60 + 30);
   if (lunchEndMin > lunchStartMin) {
-    const sCol = getColombiaMinutesOfDay(startMs);
-    const eCol = getColombiaMinutesOfDay(endMs);
-    if (sCol.dayIndex === eCol.dayIndex) {
-      const overlapStart = Math.max(sCol.minuteOfDay, lunchStartMin);
-      const overlapEnd = Math.min(eCol.minuteOfDay, lunchEndMin);
+    const tz = resolveEffectiveTimeZone(schedule?.timeZone);
+    const sLocal = getZonedMinutesOfDay(startMs, tz);
+    const eLocal = getZonedMinutesOfDay(endMs, tz);
+    if (sLocal.dayKey === eLocal.dayKey) {
+      const overlapStart = Math.max(sLocal.minuteOfDay, lunchStartMin);
+      const overlapEnd = Math.min(eLocal.minuteOfDay, lunchEndMin);
       if (overlapEnd > overlapStart) {
         lunchDeductedMinutes = overlapEnd - overlapStart;
       }
@@ -448,11 +540,15 @@ export function getPreviousDateStr(dateStr: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Fecha local YYYY-MM-DD en zona horaria Colombia (evita el bug de las 7 PM UTC). */
-export function getColombiaDateStr(d: Date = new Date()): string {
+/** Fecha local YYYY-MM-DD en la zona horaria IANA del operario (ej. America/Montevideo, America/Caracas, America/Bogota). */
+export function getLocalDateStr(
+  d: Date = new Date(),
+  timeZone: string = DEFAULT_TIME_ZONE
+): string {
+  const safeTz = resolveEffectiveTimeZone(timeZone);
   try {
     return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Bogota",
+      timeZone: safeTz,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -463,17 +559,33 @@ export function getColombiaDateStr(d: Date = new Date()): string {
   }
 }
 
-export function getColombiaTimeLabel(d: Date = new Date()): string {
+/** Hora local HH:mm (24h) en la zona horaria IANA del operario. */
+export function getLocalTimeLabel(
+  d: Date = new Date(),
+  timeZone: string = DEFAULT_TIME_ZONE
+): string {
+  const safeTz = resolveEffectiveTimeZone(timeZone);
   try {
-    return new Intl.DateTimeFormat("es-CO", {
-      timeZone: "America/Bogota",
+    const formatted = new Intl.DateTimeFormat("en-GB", {
+      timeZone: safeTz,
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
     }).format(d);
+    return formatted.startsWith("24:") ? `00:${formatted.slice(3)}` : formatted;
   } catch {
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   }
+}
+
+/** Alias retrocompatible para fecha en zona por defecto Colombia. */
+export function getColombiaDateStr(d: Date = new Date()): string {
+  return getLocalDateStr(d, DEFAULT_TIME_ZONE);
+}
+
+/** Alias retrocompatible para hora en zona por defecto Colombia. */
+export function getColombiaTimeLabel(d: Date = new Date()): string {
+  return getLocalTimeLabel(d, DEFAULT_TIME_ZONE);
 }
 
 const SPANISH_WEEKDAYS = [
@@ -506,7 +618,7 @@ const SPANISH_MONTHS = [
  * (ej. "2026-12-05" -> "sábado, 5 de diciembre de 2026") sin depender de cálculo mental de IA
  * ni de diferencias de zona horaria o paquetes ICU.
  */
-export function formatColombiaFullDate(dateStr: string): string {
+export function formatFullDateEs(dateStr: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
   if (!m) return dateStr;
   const year = Number(m[1]);
@@ -518,6 +630,9 @@ export function formatColombiaFullDate(dateStr: string): string {
   const monthName = SPANISH_MONTHS[monthIdx];
   return `${weekday}, ${day} de ${monthName} de ${year}`;
 }
+
+/** Alias retrocompatible de formatFullDateEs. */
+export const formatColombiaFullDate = formatFullDateEs;
 
 export function computeDaySummary(
   state: Pick<FieldNotebookState, "lots" | "operations" | "novelties">,
