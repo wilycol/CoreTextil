@@ -64,18 +64,18 @@ export default function SizeFactorsEditor({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 p-4">
-      <p className="text-sm font-semibold text-slate-900">
+    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+      <p className="text-sm font-semibold text-slate-100">
         Factores de consumo por talla
       </p>
-      <p className="mt-1 text-xs text-slate-500">
+      <p className="mt-1 text-xs text-slate-400">
         Deja vacío para usar el estándar de la industria: XS 0.95 · S 1 · M 1 ·
         L 1.05 · XL 1.1 · XXL 1.2.
       </p>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
         {sizes.map((row, i) => (
           <label key={i} className="text-xs">
-            <span className="mb-1 block font-semibold text-slate-600">
+            <span className="mb-1 block font-semibold text-slate-300">
               {row.size || "Talla"}
             </span>
             <div className="flex items-center gap-1">
@@ -90,17 +90,17 @@ export default function SizeFactorsEditor({
                   )
                 }
                 placeholder="3T"
-                className="w-14 rounded-md border border-slate-300 px-2 py-1.5 text-slate-900 outline-none focus:border-cyan-600 disabled:bg-slate-100"
+                className="w-14 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100 outline-none focus:border-cyan-500 disabled:bg-slate-800/70 disabled:text-slate-400"
               />
               <input
                 value={row.factor}
                 onChange={(e) => update(i, e.target.value)}
                 inputMode="decimal"
                 placeholder="1.05"
-                className="w-16 rounded-md border border-slate-300 px-2 py-1.5 text-slate-900 outline-none focus:border-cyan-600"
+                className="w-16 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100 placeholder:text-slate-500 outline-none focus:border-cyan-500"
               />
             </div>
-            <span className="mt-0.5 block text-[10px] text-slate-400">
+            <span className="mt-0.5 block text-[10px] text-slate-500">
               multiplicador
             </span>
           </label>
@@ -109,19 +109,19 @@ export default function SizeFactorsEditor({
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button
           onClick={addRow}
-          className="text-xs font-semibold text-cyan-700 hover:underline"
+          className="text-xs font-semibold text-cyan-400 hover:text-cyan-300 hover:underline"
         >
           + Agregar talla (ej: 3T, 10A)
         </button>
         <button
           onClick={save}
           disabled={pending}
-          className="rounded-lg border border-cyan-700 bg-white px-4 py-1.5 text-xs font-semibold text-cyan-800 hover:bg-cyan-50 disabled:opacity-50"
+          className="rounded-lg border border-cyan-500/60 bg-cyan-950/60 px-4 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-900/70 disabled:opacity-50"
         >
           {pending ? "Guardando…" : "Guardar factores"}
         </button>
-        {saved && <span className="text-xs text-emerald-600">Guardado ✓</span>}
-        {error && <span className="text-xs text-red-600">{error}</span>}
+        {saved && <span className="text-xs text-emerald-400">Guardado ✓</span>}
+        {error && <span className="text-xs text-red-400">{error}</span>}
       </div>
     </div>
   );
