@@ -81,7 +81,8 @@ export default function VisionGuidePage() {
               Guía de Generación de Fotos con ChatGPT
             </h1>
             <p className="mt-2 text-sm text-slate-300 max-w-2xl leading-relaxed">
-              Genera las 5 fotos de estudio independientes con ChatGPT y subidas a CoreTextil para obtener la **Ficha Técnica Digital Completa** con despiece 2D e inspección de puntadas industriales (504, 301, 406).
+              Genera las 5 fotos de estudio independientes con ChatGPT y súbelas a CoreTextil para obtener la{" "}
+              <strong className="font-semibold text-white">Ficha Técnica Digital Completa</strong> con despiece 2D e inspección de puntadas industriales (504, 301, 406).
             </p>
           </div>
           <div className="flex flex-col gap-2">

@@ -19,10 +19,13 @@ export default async function OrdersPage() {
 
   const { data: orders } = await supabase
     .from("production_orders")
-    .select("*")
+    .select("*, garments(name, reference_code)")
     .order("created_at", { ascending: false });
 
-  const rows = (orders ?? []) as ProductionOrdersRow[];
+  type OrderWithGarment = ProductionOrdersRow & {
+    garments?: { name?: string | null; reference_code?: string | null } | null;
+  };
+  const rows = (orders ?? []) as OrderWithGarment[];
   const isBrand = profile.role !== "satellite_owner" && profile.role !== "operator";
 
   return (
@@ -50,23 +53,28 @@ export default async function OrdersPage() {
             : "Cuando una marca te asigne un corte, aparecerá aquí."}
         </p>
       ) : (
-        <div className="mt-6 overflow-hidden rounded-xl border border-slate-800">
+        <div className="mt-6 overflow-x-auto rounded-xl border border-slate-800">
           <table className="w-full text-sm">
             <thead className="bg-slate-900 text-left text-slate-400">
               <tr>
                 <th className="px-4 py-3">Orden</th>
-                <th>Prenda</th>
-                <th className="text-right">Unidades</th>
-                <th className="text-right">Precio unitario</th>
-                <th>Estado</th>
+                <th className="px-4 py-3">Prenda</th>
+                <th className="px-4 py-3 text-right">Unidades</th>
+                <th className="px-4 py-3 text-right">Precio unitario</th>
+                <th className="px-4 py-3">Estado</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((o) => {
                 const st = STATUS_LABEL[o.status] ?? STATUS_LABEL.draft;
+                const garmentLabel = o.garments?.name
+                  ? o.garments.reference_code
+                    ? `${o.garments.name} (${o.garments.reference_code})`
+                    : o.garments.name
+                  : o.garment_id;
                 return (
                   <tr key={o.id} className="border-t border-slate-800">
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <Link
                         href={`/dashboard/ordenes/${o.id}`}
                         className="font-mono text-cyan-300 hover:underline"
@@ -74,13 +82,13 @@ export default async function OrdersPage() {
                         {o.order_number}
                       </Link>
                     </td>
-                    <td className="text-slate-300">{o.garment_id}</td>
-                    <td className="text-right text-slate-300">{o.total_units}</td>
-                    <td className="text-right text-slate-300">
+                    <td className="px-4 py-3 text-slate-200 font-medium">{garmentLabel}</td>
+                    <td className="px-4 py-3 text-right text-slate-300">{o.total_units}</td>
+                    <td className="px-4 py-3 text-right text-slate-300 whitespace-nowrap">
                       {formatCop(o.unit_price_agreed)}
                     </td>
-                    <td>
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st.cls}`}>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${st.cls}`}>
                         {st.text}
                       </span>
                     </td>

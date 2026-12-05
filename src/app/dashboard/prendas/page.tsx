@@ -8,7 +8,7 @@ export default async function GarmentsPage() {
   const { profile } = await getSession();
   const supabase = await createClient();
 
-  if (!["brand_admin", "designer", "cutter"].includes(profile.role)) {
+  if (!["brand_admin", "designer", "cutter", "factory_admin", "superadmin"].includes(profile.role)) {
     return (
       <p className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-slate-300">
         El catálogo y las fichas técnicas son para marcas y diseñadores.
@@ -16,13 +16,19 @@ export default async function GarmentsPage() {
     );
   }
 
-  const { data: garments } = profile.tenant_id
-    ? await supabase
-        .from("garments")
-        .select("*")
-        .eq("tenant_id", profile.tenant_id)
-        .order("created_at", { ascending: false })
-    : { data: [] };
+  const { data: garments } =
+    profile.role === "superadmin"
+      ? await supabase
+          .from("garments")
+          .select("*")
+          .order("created_at", { ascending: false })
+      : profile.tenant_id
+        ? await supabase
+            .from("garments")
+            .select("*")
+            .eq("tenant_id", profile.tenant_id)
+            .order("created_at", { ascending: false })
+        : { data: [] };
 
   return (
     <div>
@@ -78,7 +84,7 @@ export default async function GarmentsPage() {
                 <p className="mt-2 text-sm text-slate-400">
                   {g.total_sam_minutes ?? "—"} min ·{" "}
                   {g.suggested_retail_price
-                    ? `${formatCop(Number(g.suggested_retail_price))}/pje`
+                    ? `${formatCop(Number(g.suggested_retail_price))}/pza`
                     : "sin tarifa"}
                 </p>
                 <div className="mt-auto pt-4 text-xs text-slate-500">

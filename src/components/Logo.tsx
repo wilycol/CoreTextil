@@ -34,7 +34,7 @@ export default function Logo({
       src={LOGO_BASE64}
       alt="CoreTextil"
       onError={() => setHasError(true)}
-      className={`${heightClass} w-auto object-contain transition-transform group-hover:scale-105 ${className}`}
+      className={`${heightClass} w-auto object-contain mix-blend-lighten transition-transform group-hover:scale-105 ${className}`}
     />
   );
 }

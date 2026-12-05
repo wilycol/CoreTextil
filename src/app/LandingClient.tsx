@@ -391,8 +391,8 @@ export default function LandingClient() {
               ¿Qué es el <span className="text-cyan-400">ADN de una Prenda</span> y cómo lo crea la IA?
             </h2>
             <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-400 sm:text-base">
-              El **ADN de una Prenda** es el mapa genético técnico completo de una pieza de vestir.
-              Antes requería horas de trabajo manual; ahora el **Vision Engine V2** de CoreTextil lo extrae en segundos.
+              El <strong className="font-semibold text-slate-200">ADN de una Prenda</strong> es el mapa genético técnico completo de una pieza de vestir.
+              Antes requería horas de trabajo manual; ahora el <strong className="font-semibold text-cyan-300">Vision Engine V2</strong> de CoreTextil lo extrae en segundos.
             </p>
           </div>
 
@@ -755,7 +755,7 @@ export default function LandingClient() {
               <div className="text-2xl">🧮</div>
               <h4 className="mt-3 font-bold text-slate-100">Simulador CFI & Liquidación a 1 Clic</h4>
               <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                Conoce tu costo fijo unitario antes de iniciar un lote y liquida la nómina por destajo en segundos con comprobantes unívoquos.
+                Conoce tu costo fijo unitario antes de iniciar un lote y liquida la nómina por destajo en segundos con comprobantes unívocos.
               </p>
             </div>
           </div>

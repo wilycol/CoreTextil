@@ -112,7 +112,7 @@ export default async function TechSheetPage({
               </b>
             </p>
             <p>
-              Destajo/pje:{" "}
+              Destajo/pza:{" "}
               <b className="text-slate-900">
                 {formatCop(totalRate)}
               </b>

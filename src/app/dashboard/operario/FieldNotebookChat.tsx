@@ -56,6 +56,27 @@ function buildDefaultState(userContext?: FieldChatUserContext): FieldNotebookSta
   };
 }
 
+function renderInlineMarkdown(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-bold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-slate-200/90">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -615,8 +636,9 @@ export default function FieldNotebookChat({
     [userContext?.fullName]
   );
   const [state, setState] = useState<FieldNotebookState>(() =>
-    loadChatState(storageKey, userContext)
+    buildDefaultState(userContext)
   );
+  const [localHydrated, setLocalHydrated] = useState(false);
   const [inputText, setInputText] = useState("");
   const [pendingPhoto, setPendingPhoto] = useState<{
     dataUrl: string;
@@ -676,8 +698,16 @@ export default function FieldNotebookChat({
     [state.lots, selectedLotId]
   );
 
+  // Hidratación segura desde localStorage solo en cliente (evita React Hydration #418 en SSR)
+  useEffect(() => {
+    setState(loadChatState(storageKey, userContext));
+    setLocalHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+
   // Sincronización inicial con la nube (sin sobrescribir conversaciones más recientes del celular)
   useEffect(() => {
+    if (!localHydrated) return;
     let cancelled = false;
     (async () => {
       try {
@@ -754,9 +784,10 @@ export default function FieldNotebookChat({
     return () => {
       cancelled = true;
     };
-  }, [storageKey, includeAbbieCatalog, userContext?.fullName, userContext?.defaultMachine]);
+  }, [localHydrated, storageKey, includeAbbieCatalog, userContext?.fullName, userContext?.defaultMachine]);
 
   useEffect(() => {
+    if (!localHydrated) return;
     saveChatState(storageKey, state);
 
     // Subir cambios a Supabase (debounced) para poder leer el historial en PC y celular
@@ -1543,7 +1574,9 @@ export default function FieldNotebookChat({
                       🎙️ Nota de voz transcrita
                     </span>
                   )}
-                  <p className="whitespace-pre-wrap leading-relaxed text-[13px]">{msg.text}</p>
+                  <p className="whitespace-pre-wrap leading-relaxed text-[13px]">
+                    {renderInlineMarkdown(msg.text)}
+                  </p>
 
                   {/* Tarjetas estructuradas confirmadas por código exacto */}
                   {!isUser && msg.appliedActions && msg.appliedActions.length > 0 && (

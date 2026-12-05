@@ -41,7 +41,7 @@ function buildPdf(d: TechSheetPdfData): jsPDF {
 
   const rightLines = [
     `SAM total: ${d.totalSamMinutes ?? "—"} min`,
-    `Destajo/pje: ${formatCop(
+    `Destajo/pza: ${formatCop(
       d.operations.reduce((a, o) => a + Number(o.base_rate_cop), 0)
     )}`,
     `Precio sugerido: ${

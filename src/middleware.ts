@@ -44,7 +44,6 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/icons") ||
     pathname === "/manifest.webmanifest" ||
     pathname === "/favicon.ico" ||
-    pathname.startsWith("/icons");
     pathname === "/icon.png" ||
     pathname === "/logo.png" ||
     pathname === "/sw.js" ||

@@ -28,13 +28,19 @@ export default async function NewOrderPage({
     );
   }
 
-  const { data: garments } = profile.tenant_id
-    ? await supabase
-        .from("garments")
-        .select("*")
-        .eq("tenant_id", profile.tenant_id)
-        .order("created_at", { ascending: false })
-    : { data: [] };
+  const { data: garments } =
+    profile.role === "superadmin"
+      ? await supabase
+          .from("garments")
+          .select("*")
+          .order("created_at", { ascending: false })
+      : profile.tenant_id
+        ? await supabase
+            .from("garments")
+            .select("*")
+            .eq("tenant_id", profile.tenant_id)
+            .order("created_at", { ascending: false })
+        : { data: [] };
 
   // Carga de satélites vinculados a la red de la marca
   const { data: links } = await supabase

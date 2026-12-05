@@ -157,31 +157,31 @@ export default async function ReportsPage() {
       </div>
 
       {/* Tabla mensual con barra */}
-      <div className="mt-8 overflow-hidden rounded-xl border border-slate-800">
+      <div className="mt-8 overflow-x-auto rounded-xl border border-slate-800">
         <table className="w-full text-sm">
           <thead className="bg-slate-900 text-left text-slate-400">
             <tr>
               <th className="px-4 py-3">Mes</th>
-              <th className="text-right">Órdenes</th>
-              <th className="text-right">Prendas</th>
-              <th className="text-right">Tickets</th>
-              <th className="text-right">Pagado</th>
-              <th className="w-40">Distribución</th>
+              <th className="px-4 py-3 text-right">Órdenes</th>
+              <th className="px-4 py-3 text-right">Prendas</th>
+              <th className="px-4 py-3 text-right">Tickets</th>
+              <th className="px-4 py-3 text-right">Pagado</th>
+              <th className="w-44 px-4 py-3">Distribución</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.key} className="border-t border-slate-800">
-                <td className="px-4 py-2.5 font-semibold text-slate-200">
+                <td className="px-4 py-2.5 font-semibold text-slate-200 whitespace-nowrap">
                   {r.label}
                 </td>
-                <td className="text-right text-slate-300">{r.liquidations}</td>
-                <td className="text-right text-slate-300">{r.units}</td>
-                <td className="text-right text-cyan-300">{r.ticketsResolved}</td>
-                <td className="text-right font-semibold text-emerald-300">
+                <td className="px-4 py-2.5 text-right text-slate-300">{r.liquidations}</td>
+                <td className="px-4 py-2.5 text-right text-slate-300">{r.units}</td>
+                <td className="px-4 py-2.5 text-right text-cyan-300">{r.ticketsResolved}</td>
+                <td className="px-4 py-2.5 text-right font-semibold text-emerald-300 whitespace-nowrap">
                   {r.paidCop > 0 ? formatCop(r.paidCop) : "—"}
                 </td>
-                <td className="px-2">
+                <td className="px-4 py-2.5">
                   <div className="h-2 w-full rounded-full bg-slate-800">
                     <div
                       className="h-2 rounded-full bg-cyan-500"

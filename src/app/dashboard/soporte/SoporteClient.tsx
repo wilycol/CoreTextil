@@ -259,11 +259,11 @@ export default function SoporteClient({
 
       {/* Historial / Panel de Tickets */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold text-slate-100">
             {isSuperAdmin ? "👑 Panel de Administración de Tickets (SuperAdmin)" : "📋 Mis Tickets de Soporte"}
           </h2>
-          <span className="text-xs text-slate-400">Total: {tickets.length}</span>
+          <span className="shrink-0 whitespace-nowrap text-xs text-slate-400">Total: {tickets.length}</span>
         </div>
 
         {tickets.length === 0 ? (
@@ -338,8 +338,13 @@ export default function SoporteClient({
                 )}
 
                 <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-900">
-                  <span>
-                    Por: {t.user_name} ({t.user_email}) · {new Date(t.created_at).toLocaleString()}
+                  <span suppressHydrationWarning>
+                    Por: {t.user_name} ({t.user_email}) ·{" "}
+                    {new Date(t.created_at).toLocaleString("es-CO", {
+                      timeZone: "America/Bogota",
+                      dateStyle: "short",
+                      timeStyle: "short",
+                    })}
                   </span>
 
                   {isSuperAdmin && (

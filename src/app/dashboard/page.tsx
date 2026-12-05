@@ -130,7 +130,7 @@ const SATELLITE_CARDS: Card[] = [
   },
   {
     href: "/dashboard/escanear",
-    title: "Escanear atado (QR)",
+    title: "📱 Escanear atado (QR)",
     text: "Apunta la cámara a la etiqueta impresa para recibir el bulto y pasar el lote a «En ensamble».",
   },
   {
@@ -188,7 +188,7 @@ const OPERATOR_CARDS: Card[] = [
   },
   {
     href: "/dashboard/escanear",
-    title: "Escanear atado (QR)",
+    title: "📱 Escanear atado (QR)",
     text: "Recibe el bulto apuntando a su etiqueta y empieza a marcar de inmediato.",
   },
   {
@@ -226,7 +226,7 @@ const SUPERADMIN_CARDS: Card[] = [
   },
   {
     href: "/dashboard/escanear",
-    title: "Escanear atado (QR)",
+    title: "📱 Escanear atado (QR)",
     text: "Escáner disponible también para administración: recibir bultos o validar códigos de atado del piloto.",
   },
   {
