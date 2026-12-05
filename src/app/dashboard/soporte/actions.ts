@@ -11,6 +11,121 @@ export type TicketInput = {
   attachmentUrl?: string;
 };
 
+const TYPE_LABELS: Record<TicketInput["type"], string> = {
+  bug: "🐞 Falla Técnica",
+  feature_request: "💡 Nueva Función",
+  improvement: "✨ Sugerencia de Mejora",
+  question: "❓ Consulta / Asistencia",
+};
+
+const SEVERITY_LABELS: Record<NonNullable<TicketInput["severity"]>, string> = {
+  low: "🔵 Baja",
+  medium: "🟡 Media",
+  high: "🟠 Alta",
+  critical: "🔴 CRÍTICA",
+};
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+async function notifySupportChannels(ticket: {
+  userName: string;
+  userEmail: string;
+  role: string;
+  type: TicketInput["type"];
+  severity: NonNullable<TicketInput["severity"]>;
+  title: string;
+  description: string;
+  hasAttachment: boolean;
+}) {
+  const typeLabel = TYPE_LABELS[ticket.type] || ticket.type;
+  const sevLabel = SEVERITY_LABELS[ticket.severity] || ticket.severity;
+  const panelUrl = "https://coretextil.vercel.app/dashboard/soporte";
+
+  const tasks: Promise<unknown>[] = [];
+
+  // 1. Alerta instantánea a Telegram
+  const tgToken = process.env.TELEGRAM_BOT_TOKEN;
+  const tgChat = process.env.TELEGRAM_CHAT_ID;
+  if (tgToken && tgChat) {
+    const html = [
+      `🆘 <b>NUEVO TICKET DE SOPORTE — CORETEXTIL</b>`,
+      ``,
+      `• <b>Tipo:</b> ${escapeHtml(typeLabel)}`,
+      `• <b>Urgencia:</b> ${escapeHtml(sevLabel)}`,
+      `• <b>Usuario:</b> ${escapeHtml(ticket.userName)} (${escapeHtml(ticket.role)})`,
+      `• <b>Correo:</b> ${escapeHtml(ticket.userEmail)}`,
+      `• <b>Título:</b> ${escapeHtml(ticket.title)}`,
+      `• <b>Detalle:</b> ${escapeHtml(ticket.description.slice(0, 600))}`,
+      ticket.hasAttachment ? `• <b>Adjunto:</b> 📎 Incluye captura de pantalla` : null,
+      ``,
+      `👉 Responder en panel: ${panelUrl}`,
+    ]
+      .filter((line) => line !== null)
+      .join("\n");
+
+    tasks.push(
+      fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: tgChat,
+          text: html,
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+        }),
+        signal: AbortSignal.timeout(6000),
+      }).catch((err) => console.error("Telegram support alert error:", err))
+    );
+  }
+
+  // 2. Alerta instantánea a Nexus Command (Cloudflare Edge D1)
+  const cfUrl = process.env.NEXUS_CF_API_URL?.replace(/\/+$/, "");
+  const cfKey = process.env.NEXUS_CF_API_KEY;
+  if (cfUrl && cfKey) {
+    const nexusText = [
+      `🆘 NUEVO TICKET CORETEXTIL (${sevLabel} · ${typeLabel})`,
+      `👤 ${ticket.userName} (${ticket.role}) — ${ticket.userEmail}`,
+      `📌 ${ticket.title}`,
+      `📝 ${ticket.description.slice(0, 450)}`,
+      ticket.hasAttachment ? `📎 Incluye captura de pantalla` : null,
+      `🔗 Panel: ${panelUrl}`,
+    ]
+      .filter((line) => line !== null)
+      .join("\n");
+
+    tasks.push(
+      fetch(`${cfUrl}/messages`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Nexus-Key": cfKey,
+        },
+        body: JSON.stringify({
+          sender_id: "BEATRIZ_AI",
+          type: "text",
+          content: nexusText,
+          metadata: {
+            source: "coretextil_support_ticket",
+            severity: ticket.severity,
+            ticket_type: ticket.type,
+            user_email: ticket.userEmail,
+          },
+        }),
+        signal: AbortSignal.timeout(6000),
+      }).catch((err) => console.error("Nexus Command support alert error:", err))
+    );
+  }
+
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
+}
+
 export async function createSupportTicket(input: TicketInput) {
   const supabase = await createClient();
   const {
@@ -25,15 +140,22 @@ export async function createSupportTicket(input: TicketInput) {
     .eq("id", user.id)
     .single();
 
+  const userName = profile?.full_name || user.email || "Usuario CoreTextil";
+  const userEmail = profile?.email || user.email || "";
+  const userRole = profile?.role || "operator";
+  const severity = input.severity || "medium";
+  const cleanTitle = input.title.trim();
+  const cleanDesc = input.description.trim();
+
   const { error } = await supabase.from("support_tickets").insert({
     user_id: user.id,
-    user_name: profile?.full_name || user.email,
-    user_email: profile?.email || user.email,
-    role: profile?.role || "operator",
+    user_name: userName,
+    user_email: userEmail,
+    role: userRole,
     type: input.type,
-    severity: input.severity || "medium",
-    title: input.title.trim(),
-    description: input.description.trim(),
+    severity,
+    title: cleanTitle,
+    description: cleanDesc,
     page_url: input.pageUrl || null,
     attachment_url: input.attachmentUrl || null,
     status: "open",
@@ -43,6 +165,18 @@ export async function createSupportTicket(input: TicketInput) {
     console.error("Error al crear ticket:", error);
     return { ok: false, error: error.message };
   }
+
+  // Dispara alertas en vivo (Telegram + Nexus Command Cloudflare) sin bloquear al usuario si alguna falla
+  await notifySupportChannels({
+    userName,
+    userEmail,
+    role: userRole,
+    type: input.type,
+    severity,
+    title: cleanTitle,
+    description: cleanDesc,
+    hasAttachment: Boolean(input.attachmentUrl),
+  });
 
   return { ok: true };
 }

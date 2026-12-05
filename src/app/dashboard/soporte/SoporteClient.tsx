@@ -73,7 +73,11 @@ export default function SoporteClient({
       });
 
       if (res.ok) {
-        setMessage("✅ Tu reporte fue enviado exitosamente con captura de pantalla al equipo de soporte.");
+        setMessage(
+          imagePreview
+            ? "✅ Tu reporte fue enviado exitosamente con captura de pantalla al equipo de soporte. Ya recibimos la alerta."
+            : "✅ Tu reporte fue enviado exitosamente al equipo de soporte. Ya recibimos la alerta."
+        );
         setTitle("");
         setDescription("");
         setImagePreview(null);
@@ -110,8 +114,11 @@ export default function SoporteClient({
     });
   }
 
-  const whatsappMessage = `Hola Soporte CoreTextil, soy ${userName} (${userRole}). Necesito ayuda técnica con la aplicación.`;
-  const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappMessage)}`;
+  const supportWhatsappNumber = (
+    process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP_NUMBER || "573011362432"
+  ).replace(/\D/g, "");
+  const whatsappMessage = `Hola Soporte CoreTextil, soy ${userName} (${userRole} · ${userEmail}). Necesito ayuda técnica con la aplicación.`;
+  const whatsappUrl = `https://wa.me/${supportWhatsappNumber}?text=${encodeURIComponent(whatsappMessage)}`;
 
   return (
     <div className="space-y-8">
