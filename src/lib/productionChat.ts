@@ -507,7 +507,11 @@ export function computeProductionSnapshot(input: {
       };
       const units = Number(lg.units_completed) || 0;
       const earned = Math.round(Number(lg.earned_amount) || 0);
-      const logDate = lg.logged_at ? getLocalDateStr(new Date(lg.logged_at), timeZone) : "";
+      const logDate = lg.logged_at
+        ? /^\d{4}-\d{2}-\d{2}$/.test(lg.logged_at.trim())
+          ? lg.logged_at.trim()
+          : getLocalDateStr(new Date(lg.logged_at), timeZone)
+        : "";
 
       existing.unitsTotal += units;
       existing.earnedTotalCop += earned;
