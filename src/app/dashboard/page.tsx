@@ -13,6 +13,11 @@ type Card = {
 
 const BRAND_CARDS: Card[] = [
   {
+    href: "/dashboard/asistente",
+    title: "🤖 Asistente IA de Producción",
+    text: "Pregunta por texto o voz cómo van tus cortes, atados, cuellos de botella en talleres satélite y liquidaciones en vivo.",
+  },
+  {
     href: "/dashboard/nueva-prenda",
     title: "ADN de prenda",
     text: "Crea prendas con despiece, ruta de máquinas, tiempos SAM y tarifas sugeridas (con foto y IA).",
@@ -55,6 +60,11 @@ const BRAND_CARDS: Card[] = [
 ];
 
 const FACTORY_CARDS: Card[] = [
+  {
+    href: "/dashboard/asistente",
+    title: "🤖 Asistente IA de Producción",
+    text: "Pregunta en vivo por tus cortes activos, rendimiento de cada operario hoy, cuellos de botella y nómina.",
+  },
   {
     href: "/dashboard/nueva-prenda",
     title: "✨ ADN de prenda con IA",
@@ -118,6 +128,11 @@ const FACTORY_CARDS: Card[] = [
 ];
 
 const SATELLITE_CARDS: Card[] = [
+  {
+    href: "/dashboard/asistente",
+    title: "🤖 Asistente IA del Taller",
+    text: "Pregunta por texto o voz cuánto lleva producido y ganado cada operario hoy, avance de cortes, cuellos de botella y nómina.",
+  },
   {
     href: "/dashboard/nueva-prenda",
     title: "✨ Ingreso de Lote con IA",
@@ -214,6 +229,11 @@ const OPERATOR_CARDS: Card[] = [
 ];
 
 const SUPERADMIN_CARDS: Card[] = [
+  {
+    href: "/dashboard/asistente",
+    title: "🤖 Asistente IA de Producción (Global)",
+    text: "Consulta en lenguaje natural cortes activos, avance de talleres satélite y producción por operario en toda la plataforma.",
+  },
   {
     href: "/dashboard/nueva-prenda",
     title: "✨ ADN de prenda con IA (Vision Engine)",
