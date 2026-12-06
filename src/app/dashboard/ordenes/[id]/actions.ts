@@ -21,12 +21,24 @@ export async function updateOrderAssignment(orderId: string, status: import("@/l
 
   const { createClient } = await import("@/lib/supabase/server");
   const supabase = await createClient();
-  const { error } = await supabase
+  const patch: Record<string, string> = { assignment_status: status };
+  if (status === "accepted") {
+    patch.status = "in_progress";
+  }
+
+  const { data, error } = await supabase
     .from("production_orders")
-    .update({ assignment_status: status })
-    .eq("id", orderId);
+    .update(patch)
+    .eq("id", orderId)
+    .select("id");
 
   if (error) return { ok: false, error: error.message };
+  if (!data || data.length === 0) {
+    return {
+      ok: false,
+      error: "No tienes permisos RLS para actualizar esta orden. Aplica la migración 0038 en Supabase.",
+    };
+  }
   return { ok: true };
 }
 
