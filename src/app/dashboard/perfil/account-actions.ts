@@ -42,9 +42,13 @@ export async function exportUserData() {
   return { ok: true, data: exportPayload };
 }
 
+function normalizeConfirmation(text: string): string {
+  return (text || "").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
 export async function resetUserRole(confirmationText: string) {
-  if (confirmationText.trim() !== "CAMBIAR ROL") {
-    return { ok: false, error: "Debes escribir exactamente 'CAMBIAR ROL' para confirmar." };
+  if (normalizeConfirmation(confirmationText) !== "CAMBIAR ROL") {
+    return { ok: false, error: "Debes escribir 'CAMBIAR ROL' para confirmar." };
   }
 
   const supabase = await createClient();
@@ -77,8 +81,8 @@ export async function deleteUserAccount(
   exitReason: string,
   exitComments?: string
 ) {
-  if (confirmationText.trim() !== "ELIMINAR MI CUENTA") {
-    return { ok: false, error: "Debes escribir exactamente 'ELIMINAR MI CUENTA' para confirmar." };
+  if (normalizeConfirmation(confirmationText) !== "ELIMINAR MI CUENTA") {
+    return { ok: false, error: "Debes escribir 'ELIMINAR MI CUENTA' para confirmar." };
   }
 
   const supabase = await createClient();

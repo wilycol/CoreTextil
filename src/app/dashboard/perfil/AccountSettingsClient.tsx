@@ -46,14 +46,18 @@ export default function AccountSettingsClient({
     }
   }
 
+  const normalizeConfirm = (val: string) => val.trim().replace(/\s+/g, " ").toUpperCase();
+  const isRoleConfirmValid = normalizeConfirm(roleConfirm) === "CAMBIAR ROL";
+  const isDeleteConfirmValid = normalizeConfirm(deleteConfirm) === "ELIMINAR MI CUENTA";
+
   function handleResetRole() {
-    if (roleConfirm.trim() !== "CAMBIAR ROL") {
-      return setRoleError("Debes escribir exactamente 'CAMBIAR ROL' en mayúsculas.");
+    if (!isRoleConfirmValid) {
+      return setRoleError("Debes escribir 'CAMBIAR ROL' para confirmar.");
     }
     setRoleError(null);
 
     startTransition(async () => {
-      const res = await resetUserRole(roleConfirm.trim());
+      const res = await resetUserRole(normalizeConfirm(roleConfirm));
       if (res.ok && res.redirectTo) {
         window.location.href = res.redirectTo;
       } else {
@@ -63,13 +67,13 @@ export default function AccountSettingsClient({
   }
 
   function handleDeleteAccount() {
-    if (deleteConfirm.trim() !== "ELIMINAR MI CUENTA") {
-      return setDeleteError("Debes escribir exactamente 'ELIMINAR MI CUENTA' en mayúsculas.");
+    if (!isDeleteConfirmValid) {
+      return setDeleteError("Debes escribir 'ELIMINAR MI CUENTA' para confirmar.");
     }
     setDeleteError(null);
 
     startTransition(async () => {
-      const res = await deleteUserAccount(deleteConfirm.trim(), exitReason, exitComments);
+      const res = await deleteUserAccount(normalizeConfirm(deleteConfirm), exitReason, exitComments);
       if (res.ok) {
         window.location.href = "/";
       } else {
@@ -165,7 +169,10 @@ export default function AccountSettingsClient({
               <input
                 type="text"
                 value={roleConfirm}
-                onChange={(e) => setRoleConfirm(e.target.value)}
+                onChange={(e) => setRoleConfirm(e.target.value.toUpperCase())}
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 uppercase tracking-widest focus:border-amber-500 focus:outline-none"
                 placeholder="CAMBIAR ROL"
               />
@@ -176,7 +183,7 @@ export default function AccountSettingsClient({
             <div className="pt-2 flex flex-col gap-2">
               <button
                 onClick={handleResetRole}
-                disabled={pending || roleConfirm.trim() !== "CAMBIAR ROL"}
+                disabled={pending || !isRoleConfirmValid}
                 className="w-full rounded-xl bg-amber-600 py-3 font-bold text-white shadow-lg shadow-amber-950/50 hover:bg-amber-500 disabled:opacity-40"
               >
                 {pending ? "Reiniciando rol…" : "Confirmar e Ir a Onboarding"}
@@ -248,7 +255,10 @@ export default function AccountSettingsClient({
                 <input
                   type="text"
                   value={deleteConfirm}
-                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  onChange={(e) => setDeleteConfirm(e.target.value.toUpperCase())}
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 uppercase tracking-widest focus:border-red-500 focus:outline-none"
                   placeholder="ELIMINAR MI CUENTA"
                 />
@@ -260,7 +270,7 @@ export default function AccountSettingsClient({
             <div className="pt-2 flex flex-col gap-2">
               <button
                 onClick={handleDeleteAccount}
-                disabled={pending || deleteConfirm.trim() !== "ELIMINAR MI CUENTA"}
+                disabled={pending || !isDeleteConfirmValid}
                 className="w-full rounded-xl bg-red-600 py-3 font-bold text-white shadow-lg shadow-red-950/50 hover:bg-red-500 disabled:opacity-40"
               >
                 {pending ? "Eliminando cuenta…" : "Eliminar Mi Cuenta Definitivamente"}
