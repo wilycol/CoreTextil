@@ -222,6 +222,7 @@ export interface AppliedActionSummary {
     | "LOG_OPERATION"
     | "UPDATE_OPERATION_RATE"
     | "UPDATE_OPERATION_UNITS"
+    | "UPDATE_OPERATION"
     | "DELETE_OPERATION"
     | "RECTIFICATION_PENDING"
     | "LOG_NOVELTY"
@@ -311,6 +312,19 @@ export type FieldNotebookAction =
       lotName?: string;
       processName?: string;
       units: number;
+      reason?: string;
+    }
+  | {
+      type: "UPDATE_OPERATION";
+      operationId?: string;
+      lotName?: string;
+      processName?: string;
+      newLotName?: string;
+      newProcessName?: string;
+      newMachine?: string;
+      units?: number;
+      rateCop?: number;
+      date?: string;
       reason?: string;
     }
   | {
@@ -596,13 +610,16 @@ export function computeOperationTiming(
  */
 export function buildExactFinancialLedger(operations: FieldOperation[]): {
   grandTotalCop: number;
+  grandTotalUnits: number;
   byDate: Array<{
     date: string;
     totalCop: number;
+    totalUnits: number;
     opCount: number;
     byLot: Array<{
       lotName: string;
       subtotalCop: number;
+      subtotalUnits: number;
       ops: Array<{ processName: string; units: number; rateCop: number | null; totalCop: number }>;
     }>;
   }>;
@@ -616,6 +633,7 @@ export function buildExactFinancialLedger(operations: FieldOperation[]): {
 
   const dates = Array.from(dateMap.keys()).sort((a, b) => b.localeCompare(a));
   let grandTotalCop = 0;
+  let grandTotalUnits = 0;
 
   const byDate = dates.map((date) => {
     const ops = dateMap.get(date) ?? [];
@@ -628,6 +646,7 @@ export function buildExactFinancialLedger(operations: FieldOperation[]): {
     }
 
     let dateTotal = 0;
+    let dateUnits = 0;
     const byLot = Array.from(lotMap.entries()).map(([lotName, lotOps]) => {
       const mapped = lotOps.map((o) => {
         const exact = o.rateCop !== null && o.rateCop > 0 ? Math.round(o.rateCop * o.units) : 0;
@@ -639,15 +658,18 @@ export function buildExactFinancialLedger(operations: FieldOperation[]): {
         };
       });
       const subtotalCop = mapped.reduce((acc, x) => acc + x.totalCop, 0);
+      const subtotalUnits = mapped.reduce((acc, x) => acc + x.units, 0);
       dateTotal += subtotalCop;
-      return { lotName, subtotalCop, ops: mapped };
+      dateUnits += subtotalUnits;
+      return { lotName, subtotalCop, subtotalUnits, ops: mapped };
     });
 
     grandTotalCop += dateTotal;
-    return { date, totalCop: dateTotal, opCount: ops.length, byLot };
+    grandTotalUnits += dateUnits;
+    return { date, totalCop: dateTotal, totalUnits: dateUnits, opCount: ops.length, byLot };
   });
 
-  return { grandTotalCop, byDate };
+  return { grandTotalCop, grandTotalUnits, byDate };
 }
 
 /** Valida que una fecha opcional venga en formato YYYY-MM-DD válido. */

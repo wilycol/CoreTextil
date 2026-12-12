@@ -168,19 +168,19 @@ function findMatchingLot(lots: FieldLot[], lotId?: string, lotName?: string): Fi
   }
   if (lotName) {
     const needle = lotName.toLowerCase().trim();
+    // 1. Coincidencia exacta de nombre (permite referenciar explícitamente incluso un lote terminado)
     const exact = lots.find((l) => l.name.toLowerCase().trim() === needle);
     if (exact) return exact;
-    const partial = lots.find(
+    // 2. Coincidencia parcial SOLO contra lotes activos (NUNCA contra lotes ya 'terminado' para evitar mezclar conjuntos por color)
+    const partialActive = lots.find(
       (l) =>
         l.status !== "terminado" &&
         (l.name.toLowerCase().includes(needle) || needle.includes(l.name.toLowerCase()))
     );
-    if (partial) return partial;
-    return lots.find(
-      (l) => l.name.toLowerCase().includes(needle) || needle.includes(l.name.toLowerCase())
-    );
+    if (partialActive) return partialActive;
+    return undefined;
   }
-  return lots.find((l) => l.status === "en_mi_mesa") || lots[0];
+  return lots.find((l) => l.status === "en_mi_mesa") || lots.find((l) => l.status !== "terminado");
 }
 
 function findTargetOperation(
@@ -518,6 +518,28 @@ function applyActionsToState(
       const rateCop = typeof act.rateCop === "number" && act.rateCop > 0 ? Math.round(act.rateCop) : null;
       const totalCop = rateCop !== null ? Math.round(rateCop * units) : 0;
 
+      // Escudo anti-duplicado accidental (ventana de 5 minutos: mismo bulto + proceso + unidades + fecha)
+      const nowMs = Date.parse(completedAt);
+      const duplicateOp = operations.find((o) => {
+        if (o.date !== opDate || o.units !== units) return false;
+        if (o.lotName.toLowerCase().trim() !== lot!.name.toLowerCase().trim()) return false;
+        if (o.processName.toLowerCase().trim() !== processName.toLowerCase().trim()) return false;
+        const prevMs = o.completedAt ? Date.parse(o.completedAt) : NaN;
+        if (!Number.isFinite(prevMs) || !Number.isFinite(nowMs)) return false;
+        return Math.abs(nowMs - prevMs) < 5 * 60 * 1000;
+      });
+      if (duplicateOp) {
+        summaries.push({
+          type: "LOG_OPERATION",
+          operationId: duplicateOp.id,
+          lotId: lot.id,
+          label: `⚠️ Posible duplicado evitado: ${processName}`,
+          detail: `${lot.name} · ${units} uds ya se había registrado hace menos de 5 min`,
+          warning: "Registro duplicado omitido automáticamente para proteger tu cuenta.",
+        });
+        continue;
+      }
+
       const newOp: FieldOperation = {
         id: makeId("op"),
         lotId: lot.id,
@@ -634,6 +656,89 @@ function applyActionsToState(
           targetOp.rateCop !== null ? ` = ${formatCop(totalCop)}` : ""
         }`,
         amountCop: targetOp.rateCop !== null ? totalCop : null,
+      });
+      continue;
+    }
+
+    if (act.type === "UPDATE_OPERATION") {
+      const targetOp = findTargetOperation(operations, {
+        operationId: act.operationId,
+        lotName: act.lotName,
+        processName: act.processName,
+      });
+      if (!targetOp) continue;
+
+      const nextUnits =
+        typeof act.units === "number" && act.units > 0 ? Math.round(act.units) : targetOp.units;
+      const nextRate =
+        typeof act.rateCop === "number" && act.rateCop > 0 ? Math.round(act.rateCop) : targetOp.rateCop;
+      const unitsChanged = nextUnits !== targetOp.units;
+      const rateChanged = nextRate !== targetOp.rateCop;
+
+      if (ctx.requiresSatelliteApproval && (unitsChanged || rateChanged)) {
+        const proposedTotal = nextRate !== null ? Math.round(nextRate * nextUnits) : 0;
+        enqueueRectification({
+          targetOp,
+          changeType: unitsChanged ? "update_units" : "update_rate",
+          proposedUnits: unitsChanged ? nextUnits : undefined,
+          proposedRateCop: rateChanged ? nextRate : undefined,
+          proposedTotalCop: proposedTotal,
+          reason: act.reason || "Modificación solicitada al Cuaderno IA",
+        });
+        continue;
+      }
+
+      let nextLotId = targetOp.lotId;
+      let nextLotName = targetOp.lotName;
+      if (act.newLotName && act.newLotName.trim()) {
+        const desiredLotName = act.newLotName.trim();
+        let destLot = findMatchingLot(lots, undefined, desiredLotName);
+        if (!destLot) {
+          destLot = {
+            id: makeId("lot"),
+            name: desiredLotName,
+            garmentType: desiredLotName.split(" ")[0] || "Prenda",
+            size: "Por definir",
+            color: "Por definir",
+            fabric: "Por definir",
+            quantity: nextUnits,
+            quantityConfirmed: true,
+            status: "en_mi_mesa",
+            currentStation: act.newMachine?.trim() || targetOp.machine || prev.primaryMachine,
+            createdDate: targetOp.date,
+            updatedAt: new Date().toISOString(),
+          };
+          lots.unshift(destLot);
+        }
+        nextLotId = destLot.id;
+        nextLotName = destLot.name;
+      }
+
+      const nextProcess = act.newProcessName?.trim() || targetOp.processName;
+      const nextMachine = act.newMachine?.trim() || targetOp.machine;
+      const nextDate = act.date ? sanitizeDateStr(act.date, targetOp.date) : targetOp.date;
+      const nextTotal = nextRate !== null ? Math.round(nextRate * nextUnits) : 0;
+
+      const idx = operations.findIndex((o) => o.id === targetOp.id);
+      operations[idx] = {
+        ...targetOp,
+        lotId: nextLotId,
+        lotName: nextLotName,
+        processName: nextProcess,
+        machine: nextMachine,
+        units: nextUnits,
+        rateCop: nextRate,
+        totalCop: nextTotal,
+        date: nextDate,
+      };
+
+      summaries.push({
+        type: "UPDATE_OPERATION",
+        operationId: targetOp.id,
+        lotId: nextLotId,
+        label: `🔄 Operación actualizada: ${nextProcess} (${nextMachine})`,
+        detail: `${nextLotName} · ${nextUnits} uds${nextRate !== null ? ` × ${formatCop(nextRate)} = ${formatCop(nextTotal)}` : ""}`,
+        amountCop: nextRate !== null ? nextTotal : null,
       });
       continue;
     }
@@ -1234,6 +1339,13 @@ export default function FieldNotebookChat({
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "No se pudo conectar con la IA.";
       setErrorBanner(errMsg);
+      // Si falló una nota de voz sin transcripción ni respuesta, retirar la burbuja optimista para no dejar notas huérfanas
+      if (opts.audioBase64) {
+        setState((prev) => ({
+          ...prev,
+          messages: prev.messages.filter((m) => m.id !== userMsgId),
+        }));
+      }
       if (cleanText && !opts.audioBase64 && !photoPayload) {
         setLastFailedText(cleanText);
       }

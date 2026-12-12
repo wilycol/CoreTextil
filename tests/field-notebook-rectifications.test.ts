@@ -62,13 +62,18 @@ function makeGabrielState(): FieldNotebookState {
 describe("Cuaderno de Campo IA — Rectificaciones con aprobación de taller satélite", () => {
   it("al aprobar eliminación baja el saldo exacto de $94.400 a $54.400 y registra aviso", () => {
     const initial = makeGabrielState();
-    expect(buildExactFinancialLedger(initial.operations).grandTotalCop).toBe(94400);
+    const initialLedger = buildExactFinancialLedger(initial.operations);
+    expect(initialLedger.grandTotalCop).toBe(94400);
+    expect(initialLedger.grandTotalUnits).toBe(236);
+    expect(initialLedger.byDate[0].totalUnits).toBe(236);
 
     const res = applyRectificationDecision(initial, "rect_1", "approved", "Carlos Jefe");
     expect(res.ok).toBe(true);
     expect(res.updatedRequest?.status).toBe("approved");
     expect(res.nextState.operations).toHaveLength(1);
-    expect(buildExactFinancialLedger(res.nextState.operations).grandTotalCop).toBe(54400);
+    const nextLedger = buildExactFinancialLedger(res.nextState.operations);
+    expect(nextLedger.grandTotalCop).toBe(54400);
+    expect(nextLedger.grandTotalUnits).toBe(136);
     expect(res.nextState.messages.at(-1)?.text).toContain("APROBADA");
   });
 

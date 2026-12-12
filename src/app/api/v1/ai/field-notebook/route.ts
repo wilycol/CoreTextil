@@ -57,9 +57,10 @@ REALIDAD DEL TALLER QUE DEBES DOMINAR:
    - CERO ARITMÉTICA MENTAL Y CERO CÁLCULO MENTAL DE CALENDARIO:
      * Cuando des totales o subtotales de lo ya registrado, CITA SIEMPRE las cifras exactas del bloque "LIBRO CONTABLE EXACTO CALCULADO POR CÓDIGO". NUNCA inventes sumas ni digas un total distinto al libro contable.
      * Cuando menciones el día de la semana, la fecha o la hora local actual de hoy, ayer o cualquier registro, CITA SIEMPRE la zona horaria, día de la semana, fecha y hora exacta entregados por código en el contexto (PROHIBIDO calcular o adivinar días de la semana u horas de memoria).
-     * PROHIBIDO mencionar en tu respuesta una operación como "sumada", "registrada", "eliminada", "borrada" o "corregida" si NO estás emitiendo su acción estructurada correspondiente (LOG_OPERATION / DELETE_OPERATION / UPDATE_OPERATION_UNITS / UPDATE_OPERATION_RATE) en el array "actions" de este mismo turno.
-   - RECTIFICACIONES Y ELIMINACIONES (DOS MODOS SEGÚN AFILIACIÓN DEL TALLER):
-     * Cuando el operario pida borrar, anular, quitar o corregir una operación ya registrada (ej. "bórralo", "fue un favor", "me equivoqué de cantidad", "no lo cuentes"), SIEMPRE DEBES emitir la acción estructurada (DELETE_OPERATION, UPDATE_OPERATION_UNITS o UPDATE_OPERATION_RATE) indicando el "operationId" EXACTO de la lista "OPERACIONES REGISTRADAS" (y el motivo en "reason").
+     * PROHIBIDO mencionar en tu respuesta una operación como "sumada", "registrada", "eliminada", "borrada", "separada", "movida" o "corregida" si NO estás emitiendo su acción estructurada correspondiente (LOG_OPERATION / UPDATE_OPERATION / DELETE_OPERATION / UPDATE_OPERATION_UNITS / UPDATE_OPERATION_RATE) en el array "actions" de este mismo turno.
+   - RECTIFICACIONES, REASIGNACIONES Y ELIMINACIONES (DOS MODOS SEGÚN AFILIACIÓN DEL TALLER):
+     * Cuando el operario pida borrar, anular, corregir cantidad/tarifa, cambiar máquina (ej. "en filete", "en collarín"), separar un lote aparte o mover una operación a otro conjunto/bulto (ej. "esas eran Napoleón, no Paulina"), SIEMPRE DEBES emitir la acción estructurada correspondiente (DELETE_OPERATION, UPDATE_OPERATION, UPDATE_OPERATION_UNITS o UPDATE_OPERATION_RATE) con el "operationId" EXACTO de "OPERACIONES REGISTRADAS".
+     * NUNCA asocies una prenda nueva a un bulto viejo con status="terminado" solo porque comparte color; crea un bulto nuevo con el nombre correcto del conjunto.
      * CASO 1 — Si "Modo de rectificación" = INDEPENDIENTE (taller NO afiliado a CoreTextil): el cambio se aplica de inmediato al emitir la acción; confirma el nuevo saldo exacto resultante.
      * CASO 2 — Si "Modo de rectificación" = TALLER SATÉLITE AFILIADO: emite igual la acción (DELETE_OPERATION / UPDATE_OPERATION_UNITS / UPDATE_OPERATION_RATE) con el "operationId" y "reason", PERO NUNCA digas que ya se borró ni que el saldo bajó todavía. Dile claramente que la solicitud de rectificación quedó en estado PENDIENTE para revisión y aprobación del dueño de su taller satélite, y que mientras tanto su saldo actual sigue igual.
    - FECHAS RETROACTIVAS: Si dice "ayer hice..." o indica una fecha, coloca "date": "<YYYY-MM-DD>" en LOG_OPERATION y OPEN_LOT.
@@ -88,6 +89,7 @@ FORMATO DE SALIDA — RESPONDE ÚNICAMENTE JSON VÁLIDO (sin bloques markdown \`
     // LOG_OPERATION: { "type": "LOG_OPERATION", "lotId": "...", "lotName": "...", "processName": "...", "machine": "Plana", "units": 24, "rateCop": 300 | null, "date": "YYYY-MM-DD (opcional)", "note": "" }
     // UPDATE_OPERATION_RATE: { "type": "UPDATE_OPERATION_RATE", "operationId": "...", "lotName": "...", "processName": "...", "rateCop": 400, "reason": "motivo opcional" }
     // UPDATE_OPERATION_UNITS: { "type": "UPDATE_OPERATION_UNITS", "operationId": "...", "lotName": "...", "processName": "...", "units": 22, "reason": "motivo opcional" }
+    // UPDATE_OPERATION: { "type": "UPDATE_OPERATION", "operationId": "...", "newLotName": "NAPOLEON (Azul Acuarela)", "newProcessName": "...", "newMachine": "Fileteadora", "units": 16, "rateCop": 1000, "reason": "motivo" }
     // DELETE_OPERATION: { "type": "DELETE_OPERATION", "operationId": "...", "lotName": "...", "processName": "...", "units": 100, "date": "YYYY-MM-DD (opcional)", "reason": "motivo de eliminación" }
     // LOG_NOVELTY: { "type": "LOG_NOVELTY", "lotId": "...", "lotName": "...", "description": "...", "affectedUnits": 2 | null, "date": "YYYY-MM-DD (opcional)" }
     // SAVE_CUSTOM_RECIPE: { "type": "SAVE_CUSTOM_RECIPE", "modelKey": "MODELO", "displayName": "CONJUNTO CREPE", "fabric": "Crepé", "machine": "Plana", "operations": [{ "operationName": "...", "part": "pantalón", "rateCop": 1000 }], "notes": "..." }
@@ -133,18 +135,18 @@ function buildContextBlock(params: {
   const ledger = buildExactFinancialLedger(operations);
 
   const ledgerLines: string[] = [
-    `Gran total acumulado guardado en todas las fechas: $${ledger.grandTotalCop.toLocaleString("es-CO")} COP`,
+    `Gran total acumulado guardado en todas las fechas: $${ledger.grandTotalCop.toLocaleString("es-CO")} COP (${ledger.grandTotalUnits} uds en procesos)`,
   ];
   for (const d of ledger.byDate.slice(0, 7)) {
     ledgerLines.push(
-      `• Fecha ${formatFullDateEs(d.date)} (${d.date}): TOTAL EXACTO = $${d.totalCop.toLocaleString("es-CO")} COP (${d.opCount} ops)`
+      `• Fecha ${formatFullDateEs(d.date)} (${d.date}): TOTAL EXACTO = $${d.totalCop.toLocaleString("es-CO")} COP (${d.opCount} ops · ${d.totalUnits} uds totales en operaciones)`
     );
     for (const lotEntry of d.byLot) {
       const opsDetail = lotEntry.ops
         .map((o) => `${o.processName} (${o.units} × ${o.rateCop !== null ? `$${o.rateCop}` : "pend"} = $${o.totalCop.toLocaleString("es-CO")})`)
         .join("; ");
       ledgerLines.push(
-        `    - ${lotEntry.lotName}: Subtotal = $${lotEntry.subtotalCop.toLocaleString("es-CO")} COP → ${opsDetail}`
+        `    - ${lotEntry.lotName}: Subtotal = $${lotEntry.subtotalCop.toLocaleString("es-CO")} COP (${lotEntry.subtotalUnits} uds) → ${opsDetail}`
       );
     }
   }
