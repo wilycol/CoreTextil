@@ -13,6 +13,7 @@ import {
   buildDefaultProfileForUser,
   computeDaySummary,
   computeOperationTiming,
+  computePeriodSummary,
   DEFAULT_TIME_ZONE,
   getLocalDateStr,
   getLocalTimeLabel,
@@ -33,6 +34,7 @@ import {
   type FieldRectificationRequest,
   type LotLocationStatus,
   type OperatorPersonaProfile,
+  type ReportPeriodMode,
 } from "@/lib/fieldChatTypes";
 
 export interface FieldChatUserContext {
@@ -979,10 +981,11 @@ export default function FieldNotebookChat({
   const effectiveTimeZone = resolveEffectiveTimeZone(persona.timeZone, deviceTimeZone);
   const todayDate = getLocalDateStr(new Date(), effectiveTimeZone);
   const [reportDate, setReportDate] = useState<string>(todayDate);
+  const [reportMode, setReportMode] = useState<ReportPeriodMode>("day");
   const summary = useMemo(() => computeDaySummary(state, todayDate), [state, todayDate]);
   const reportSummary = useMemo(
-    () => computeDaySummary(state, reportDate || todayDate),
-    [state, reportDate, todayDate]
+    () => computePeriodSummary(state, reportDate || todayDate, reportMode),
+    [state, reportDate, todayDate, reportMode]
   );
   const mergedRecipes: EnrichedModelRecipe[] = useMemo(
     () =>
@@ -1536,14 +1539,34 @@ export default function FieldNotebookChat({
   }
 
   function buildWhatsAppReportText(): string {
-    const activeDate = reportDate || todayDate;
     const s = reportSummary;
+    const periodTitle =
+      reportMode === "week"
+        ? `SEMANA (${s.startDate} al ${s.endDate})`
+        : reportMode === "fortnight"
+          ? s.label.toUpperCase()
+          : `DÍA ${s.startDate}`;
+    const totalLabel =
+      reportMode === "week"
+        ? "TOTAL DE LA SEMANA"
+        : reportMode === "fortnight"
+          ? "TOTAL DE LA QUINCENA"
+          : "TOTAL DEL DÍA";
     const lines: string[] = [
       `🧵 *REPORTE DE CAMPO — CORETEXTIL IA*`,
-      `📅 Fecha: ${activeDate} · Máquina: ${state.primaryMachine}`,
-      `💰 *TOTAL DEL DÍA:* ${formatCop(s.totalEarnedCop)}`,
-      `🔢 *Procesos registrados:* ${s.dayOps.length} (${s.totalProcessUnits} uds en procesos)`,
+      `📅 Período: ${periodTitle} · Máquina: ${state.primaryMachine}`,
+      `💰 *${totalLabel}:* ${formatCop(s.totalEarnedCop)}`,
+      `🔢 *Procesos registrados:* ${s.dayOps.length} (${s.totalProcessUnits} uds en procesos${
+        reportMode !== "day" ? ` · ${s.daysWorked} día(s) trabajados` : ""
+      })`,
     ];
+
+    if (reportMode !== "day" && s.byDate.length > 0) {
+      lines.push("\n📆 *RESUMEN POR DÍA:*");
+      s.byDate.forEach((d) => {
+        lines.push(`   • ${d.date}: ${formatCop(d.totalCop)} (${d.opCount} ops · ${d.units} uds)`);
+      });
+    }
 
     if (s.totalTrackedMinutes > 0) {
       lines.push(
@@ -1555,7 +1578,7 @@ export default function FieldNotebookChat({
     lines.push("");
 
     if (s.groupedByLot.length === 0) {
-      lines.push(`Sin operaciones registradas el ${activeDate}.`);
+      lines.push(`Sin operaciones registradas en ${s.label}.`);
     } else {
       lines.push("📦 *DESGLOSE POR BULTO:*");
       s.groupedByLot.forEach((group, idx) => {
@@ -2348,10 +2371,15 @@ export default function FieldNotebookChat({
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
                 <h3 className="text-lg font-extrabold text-slate-100">
-                  📊 Reporte del Día ({reportDate})
+                  📊{" "}
+                  {reportMode === "day"
+                    ? `Reporte del Día (${reportSummary.startDate})`
+                    : reportMode === "week"
+                      ? `Consolidado Semanal`
+                      : `Consolidado Quincenal`}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Cálculo exacto en pesos colombianos · Máquina: {state.primaryMachine}
+                  {reportSummary.label} · Máquina: {state.primaryMachine}
                 </p>
               </div>
               <button
@@ -2361,6 +2389,30 @@ export default function FieldNotebookChat({
               >
                 ✕
               </button>
+            </div>
+
+            {/* Selector de Período: Día / Semana / Quincena */}
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-800 bg-slate-950 p-1">
+              {(
+                [
+                  { id: "day", label: "📅 Día" },
+                  { id: "week", label: "📆 Semana" },
+                  { id: "fortnight", label: "🗓️ Quincena" },
+                ] as Array<{ id: ReportPeriodMode; label: string }>
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setReportMode(m.id)}
+                  className={`rounded-lg py-1.5 text-xs font-extrabold transition ${
+                    reportMode === m.id
+                      ? "bg-emerald-600 text-white shadow"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
 
             {summary.availableDates.length > 1 && (
@@ -2384,8 +2436,19 @@ export default function FieldNotebookChat({
 
             <div className="grid grid-cols-2 gap-3 rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4">
               <div>
-                <p className="text-xs text-emerald-200/80">Total del día</p>
+                <p className="text-xs text-emerald-200/80">
+                  {reportMode === "week"
+                    ? "Total de la semana"
+                    : reportMode === "fortnight"
+                      ? "Total de la quincena"
+                      : "Total del día"}
+                </p>
                 <p className="text-2xl font-black text-emerald-400">{formatCop(reportSummary.totalEarnedCop)}</p>
+                {reportMode !== "day" && (
+                  <p className="text-[11px] text-emerald-200/70 mt-0.5">
+                    {reportSummary.daysWorked} día(s) con actividad
+                  </p>
+                )}
               </div>
               <div>
                 <p className="text-xs text-cyan-200/80">Procesos / Unidades</p>
@@ -2403,6 +2466,22 @@ export default function FieldNotebookChat({
                 </div>
               )}
             </div>
+
+            {reportMode !== "day" && reportSummary.byDate.length > 0 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  📆 Desglose diario del período
+                </p>
+                {reportSummary.byDate.map((d) => (
+                  <div key={d.date} className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300">
+                      {d.date} · <span className="text-slate-500">{d.opCount} ops ({d.units} uds)</span>
+                    </span>
+                    <span className="font-bold text-emerald-300">{formatCop(d.totalCop)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {reportSummary.pendingRateOps.length > 0 && (
               <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs">

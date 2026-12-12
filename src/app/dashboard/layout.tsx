@@ -30,9 +30,18 @@ export default async function DashboardLayout({
             <Link href="/dashboard" className="flex shrink-0 items-center gap-2 group">
               <Logo heightClass="h-7 sm:h-8" />
             </Link>
-            <span className="truncate rounded-full bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 sm:px-3 sm:text-xs">
-              {ROLE_LABEL[profile.role] ?? profile.role}
-            </span>
+            {profile.role === "superadmin" ? (
+              <Link
+                href="/dashboard/superadmin"
+                className="truncate rounded-full border border-cyan-500/40 bg-cyan-950/60 px-2.5 py-1 text-[11px] font-bold text-cyan-300 transition hover:bg-cyan-900 sm:px-3 sm:text-xs"
+              >
+                {ROLE_LABEL[profile.role]} · QA
+              </Link>
+            ) : (
+              <span className="truncate rounded-full bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 sm:px-3 sm:text-xs">
+                {ROLE_LABEL[profile.role] ?? profile.role}
+              </span>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-4">
             <span className="hidden text-slate-400 sm:inline">

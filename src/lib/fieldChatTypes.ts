@@ -672,6 +672,166 @@ export function buildExactFinancialLedger(operations: FieldOperation[]): {
   return { grandTotalCop, grandTotalUnits, byDate };
 }
 
+export type ReportPeriodMode = "day" | "week" | "fortnight";
+
+/** Devuelve la clave quincenal YYYY-MM-Q1 (días 1–15) o YYYY-MM-Q2 (días 16–fin de mes). */
+export function getFortnightKey(dateStr: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateStr || "").trim());
+  if (!m) return "unknown-Q1";
+  const day = Number(m[3]);
+  return `${m[1]}-${m[2]}-${day <= 15 ? "Q1" : "Q2"}`;
+}
+
+/**
+ * Calcula el rango inclusivo [startDate, endDate] (YYYY-MM-DD) para Día, Semana (Lun–Dom)
+ * o Quincena (1–15 / 16–fin de mes) a partir de una fecha ancla YYYY-MM-DD.
+ */
+export function getPeriodDateRange(
+  anchorDate: string,
+  mode: ReportPeriodMode
+): { startDate: string; endDate: string; label: string; periodKey: string } {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((anchorDate || "").trim());
+  if (!m) {
+    return { startDate: anchorDate, endDate: anchorDate, label: anchorDate, periodKey: anchorDate };
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]); // 1..12
+  const day = Number(m[3]);
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  if (mode === "day") {
+    return {
+      startDate: anchorDate,
+      endDate: anchorDate,
+      label: `Día ${anchorDate}`,
+      periodKey: anchorDate,
+    };
+  }
+
+  if (mode === "week") {
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    const dow = dt.getUTCDay(); // 0=Dom..6=Sáb
+    const offsetToMonday = dow === 0 ? -6 : 1 - dow;
+    const monday = new Date(Date.UTC(year, month - 1, day + offsetToMonday));
+    const sunday = new Date(Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate() + 6));
+    const startDate = `${monday.getUTCFullYear()}-${pad(monday.getUTCMonth() + 1)}-${pad(monday.getUTCDate())}`;
+    const endDate = `${sunday.getUTCFullYear()}-${pad(sunday.getUTCMonth() + 1)}-${pad(sunday.getUTCDate())}`;
+    return {
+      startDate,
+      endDate,
+      label: `Semana (${startDate} al ${endDate})`,
+      periodKey: `W_${startDate}`,
+    };
+  }
+
+  // fortnight (Quincena 1: 1–15 | Quincena 2: 16–fin de mes)
+  const lastDayOfMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const isFirstHalf = day <= 15;
+  const startDate = `${year}-${pad(month)}-${isFirstHalf ? "01" : "16"}`;
+  const endDate = `${year}-${pad(month)}-${pad(isFirstHalf ? 15 : lastDayOfMonth)}`;
+  return {
+    startDate,
+    endDate,
+    label: `Quincena ${isFirstHalf ? "1" : "2"} (${startDate} al ${endDate})`,
+    periodKey: `${year}-${pad(month)}-${isFirstHalf ? "Q1" : "Q2"}`,
+  };
+}
+
+/**
+ * Resumen contable exacto para Día, Semana o Quincena (0% error aritmético).
+ * Compatible con la estructura usada en el modal de Reporte y exportación WhatsApp.
+ */
+export function computePeriodSummary(
+  state: Pick<FieldNotebookState, "lots" | "operations" | "novelties">,
+  anchorDate: string,
+  mode: ReportPeriodMode
+) {
+  const range = getPeriodDateRange(anchorDate, mode);
+  const periodOps = state.operations.filter(
+    (o) => o.date >= range.startDate && o.date <= range.endDate
+  );
+  const periodNovelties = state.novelties.filter(
+    (n) => n.date >= range.startDate && n.date <= range.endDate
+  );
+
+  const totalEarnedCop = periodOps.reduce((acc, o) => {
+    const exact = o.rateCop !== null && o.rateCop > 0 ? Math.round(o.rateCop * o.units) : 0;
+    return acc + exact;
+  }, 0);
+  const totalProcessUnits = periodOps.reduce((acc, o) => acc + o.units, 0);
+  const pendingRateOps = periodOps.filter((o) => o.rateCop === null || o.rateCop <= 0);
+  const unconfirmedLots = state.lots.filter(
+    (l) => l.status !== "terminado" && (!l.quantityConfirmed || !l.quantity)
+  );
+
+  let totalTrackedMinutes = 0;
+  let trackedUnits = 0;
+  for (const o of periodOps) {
+    if (typeof o.durationMinutes === "number" && o.durationMinutes > 0) {
+      totalTrackedMinutes += o.durationMinutes;
+      trackedUnits += o.units;
+    }
+  }
+  totalTrackedMinutes = Math.round(totalTrackedMinutes * 10) / 10;
+  const avgMinutesPerUnit =
+    totalTrackedMinutes > 0 && trackedUnits > 0
+      ? Math.round((totalTrackedMinutes / trackedUnits) * 100) / 100
+      : null;
+
+  const groupedByLot = new Map<
+    string,
+    { lotId: string; lot?: FieldLot; lotName: string; ops: FieldOperation[]; subtotal: number; subtotalCop: number; units: number }
+  >();
+  for (const op of periodOps) {
+    const key = op.lotName.trim().toLowerCase();
+    const matchedLot = state.lots.find(
+      (l) => l.id === op.lotId || l.name.trim().toLowerCase() === key
+    );
+    const prev = groupedByLot.get(key) ?? {
+      lotId: op.lotId || matchedLot?.id || key,
+      lot: matchedLot,
+      lotName: op.lotName,
+      ops: [],
+      subtotal: 0,
+      subtotalCop: 0,
+      units: 0,
+    };
+    const exact = op.rateCop !== null && op.rateCop > 0 ? Math.round(op.rateCop * op.units) : 0;
+    prev.ops.push({ ...op, totalCop: exact });
+    prev.subtotal += exact;
+    prev.subtotalCop += exact;
+    prev.units += op.units;
+    groupedByLot.set(key, prev);
+  }
+
+  const byDateMap = new Map<string, { date: string; totalCop: number; units: number; opCount: number }>();
+  for (const op of periodOps) {
+    const exact = op.rateCop !== null && op.rateCop > 0 ? Math.round(op.rateCop * op.units) : 0;
+    const prev = byDateMap.get(op.date) ?? { date: op.date, totalCop: 0, units: 0, opCount: 0 };
+    prev.totalCop += exact;
+    prev.units += op.units;
+    prev.opCount += 1;
+    byDateMap.set(op.date, prev);
+  }
+  const byDate = Array.from(byDateMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+  return {
+    mode,
+    ...range,
+    dayOps: periodOps,
+    dayNovelties: periodNovelties,
+    totalEarnedCop,
+    totalProcessUnits,
+    daysWorked: byDate.length,
+    byDate,
+    totalTrackedMinutes,
+    avgMinutesPerUnit,
+    pendingRateOps,
+    unconfirmedLots,
+    groupedByLot: Array.from(groupedByLot.values()),
+  };
+}
+
 /** Valida que una fecha opcional venga en formato YYYY-MM-DD válido. */
 export function sanitizeDateStr(candidate: string | undefined, fallback: string): string {
   if (typeof candidate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(candidate.trim())) {

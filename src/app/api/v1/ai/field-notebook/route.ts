@@ -8,6 +8,7 @@ import {
 } from "@/lib/abbieCatalog";
 import {
   buildExactFinancialLedger,
+  computePeriodSummary,
   DEFAULT_OPERATOR_PROFILE,
   DEFAULT_TIME_ZONE,
   formatFullDateEs,
@@ -132,12 +133,16 @@ function buildContextBlock(params: {
   const yesterdayDate = getPreviousDateStr(todayDate);
   const todayOps = operations.filter((o) => o.date === todayDate);
   const totalToday = todayOps.reduce((acc, o) => acc + Math.round((o.rateCop ?? 0) * o.units), 0);
+  const weekSummary = computePeriodSummary({ lots, operations, novelties }, todayDate, "week");
+  const fortnightSummary = computePeriodSummary({ lots, operations, novelties }, todayDate, "fortnight");
   const ledger = buildExactFinancialLedger(operations);
 
   const ledgerLines: string[] = [
     `Gran total acumulado guardado en todas las fechas: $${ledger.grandTotalCop.toLocaleString("es-CO")} COP (${ledger.grandTotalUnits} uds en procesos)`,
+    `RESUMEN SEMANA ACTUAL (${weekSummary.startDate} al ${weekSummary.endDate}): $${weekSummary.totalEarnedCop.toLocaleString("es-CO")} COP (${weekSummary.dayOps.length} ops · ${weekSummary.totalProcessUnits} uds · ${weekSummary.daysWorked} días trabajados)`,
+    `RESUMEN QUINCENA ACTUAL (${fortnightSummary.label}): $${fortnightSummary.totalEarnedCop.toLocaleString("es-CO")} COP (${fortnightSummary.dayOps.length} ops · ${fortnightSummary.totalProcessUnits} uds · ${fortnightSummary.daysWorked} días trabajados)`,
   ];
-  for (const d of ledger.byDate.slice(0, 7)) {
+  for (const d of ledger.byDate.slice(0, 16)) {
     ledgerLines.push(
       `• Fecha ${formatFullDateEs(d.date)} (${d.date}): TOTAL EXACTO = $${d.totalCop.toLocaleString("es-CO")} COP (${d.opCount} ops · ${d.totalUnits} uds totales en operaciones)`
     );
