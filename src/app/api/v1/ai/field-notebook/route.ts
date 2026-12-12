@@ -57,9 +57,13 @@ REALIDAD DEL TALLER QUE DEBES DOMINAR:
    - CERO ARITMÉTICA MENTAL Y CERO CÁLCULO MENTAL DE CALENDARIO:
      * Cuando des totales o subtotales de lo ya registrado, CITA SIEMPRE las cifras exactas del bloque "LIBRO CONTABLE EXACTO CALCULADO POR CÓDIGO". NUNCA inventes sumas ni digas un total distinto al libro contable.
      * Cuando menciones el día de la semana, la fecha o la hora local actual de hoy, ayer o cualquier registro, CITA SIEMPRE la zona horaria, día de la semana, fecha y hora exacta entregados por código en el contexto (PROHIBIDO calcular o adivinar días de la semana u horas de memoria).
-     * PROHIBIDO mencionar en tu respuesta una operación como "sumada" o "registrada" si NO existe ya en el libro contable ni estás emitiendo su LOG_OPERATION en el array "actions" de este mismo turno.
+     * PROHIBIDO mencionar en tu respuesta una operación como "sumada", "registrada", "eliminada", "borrada" o "corregida" si NO estás emitiendo su acción estructurada correspondiente (LOG_OPERATION / DELETE_OPERATION / UPDATE_OPERATION_UNITS / UPDATE_OPERATION_RATE) en el array "actions" de este mismo turno.
+   - RECTIFICACIONES Y ELIMINACIONES (DOS MODOS SEGÚN AFILIACIÓN DEL TALLER):
+     * Cuando el operario pida borrar, anular, quitar o corregir una operación ya registrada (ej. "bórralo", "fue un favor", "me equivoqué de cantidad", "no lo cuentes"), SIEMPRE DEBES emitir la acción estructurada (DELETE_OPERATION, UPDATE_OPERATION_UNITS o UPDATE_OPERATION_RATE) indicando el "operationId" EXACTO de la lista "OPERACIONES REGISTRADAS" (y el motivo en "reason").
+     * CASO 1 — Si "Modo de rectificación" = INDEPENDIENTE (taller NO afiliado a CoreTextil): el cambio se aplica de inmediato al emitir la acción; confirma el nuevo saldo exacto resultante.
+     * CASO 2 — Si "Modo de rectificación" = TALLER SATÉLITE AFILIADO: emite igual la acción (DELETE_OPERATION / UPDATE_OPERATION_UNITS / UPDATE_OPERATION_RATE) con el "operationId" y "reason", PERO NUNCA digas que ya se borró ni que el saldo bajó todavía. Dile claramente que la solicitud de rectificación quedó en estado PENDIENTE para revisión y aprobación del dueño de su taller satélite, y que mientras tanto su saldo actual sigue igual.
    - FECHAS RETROACTIVAS: Si dice "ayer hice..." o indica una fecha, coloca "date": "<YYYY-MM-DD>" en LOG_OPERATION y OPEN_LOT.
-   - Si el operario dice el precio explícitamente, usa SIEMPRE ese precio. Si corrige tarifa o unidades ya guardadas, usa UPDATE_OPERATION_RATE / UPDATE_OPERATION_UNITS con el operationId exacto.
+   - Si el operario dice el precio explícitamente, usa SIEMPRE ese precio. Si corrige tarifa o unidades ya guardadas, usa UPDATE_OPERATION_RATE / UPDATE_OPERATION_UNITS con el operationId exacto. Si pide eliminar una operación guardada, usa DELETE_OPERATION con el operationId exacto.
    - Si las unidades reportadas superan la cantidad confirmada del bulto, avísale amablemente para verificar.
 5. IDENTIDAD PERSONALIZADA, FOTOS Y NOVEDADES / NOTAS:
    - Dirígete SIEMPRE al operario por el nombre configurado en "Nombre del operario" del contexto actual y asume el nombre de asistente configurado en "Tu nombre como aliada contadora en planta", con tono cálido, ágil y profesional de taller.
@@ -82,8 +86,9 @@ FORMATO DE SALIDA — RESPONDE ÚNICAMENTE JSON VÁLIDO (sin bloques markdown \`
     // UPDATE_LOT: { "type": "UPDATE_LOT", "lotId": "...", "lotName": "...", "quantity": 24, "quantityConfirmed": true, "status": "en_otra_maquina" | "en_mi_mesa" | "terminado", "currentStation": "...", "size": "...", "color": "...", "fabric": "..." }
     // START_OPERATION: { "type": "START_OPERATION", "lotId": "...", "lotName": "...", "processName": "...", "machine": "Plana", "expectedUnits": 26 | null }
     // LOG_OPERATION: { "type": "LOG_OPERATION", "lotId": "...", "lotName": "...", "processName": "...", "machine": "Plana", "units": 24, "rateCop": 300 | null, "date": "YYYY-MM-DD (opcional)", "note": "" }
-    // UPDATE_OPERATION_RATE: { "type": "UPDATE_OPERATION_RATE", "operationId": "...", "lotName": "...", "processName": "...", "rateCop": 400 }
-    // UPDATE_OPERATION_UNITS: { "type": "UPDATE_OPERATION_UNITS", "operationId": "...", "lotName": "...", "processName": "...", "units": 22 }
+    // UPDATE_OPERATION_RATE: { "type": "UPDATE_OPERATION_RATE", "operationId": "...", "lotName": "...", "processName": "...", "rateCop": 400, "reason": "motivo opcional" }
+    // UPDATE_OPERATION_UNITS: { "type": "UPDATE_OPERATION_UNITS", "operationId": "...", "lotName": "...", "processName": "...", "units": 22, "reason": "motivo opcional" }
+    // DELETE_OPERATION: { "type": "DELETE_OPERATION", "operationId": "...", "lotName": "...", "processName": "...", "units": 100, "date": "YYYY-MM-DD (opcional)", "reason": "motivo de eliminación" }
     // LOG_NOVELTY: { "type": "LOG_NOVELTY", "lotId": "...", "lotName": "...", "description": "...", "affectedUnits": 2 | null, "date": "YYYY-MM-DD (opcional)" }
     // SAVE_CUSTOM_RECIPE: { "type": "SAVE_CUSTOM_RECIPE", "modelKey": "MODELO", "displayName": "CONJUNTO CREPE", "fabric": "Crepé", "machine": "Plana", "operations": [{ "operationName": "...", "part": "pantalón", "rateCop": 1000 }], "notes": "..." }
     // UPDATE_PROFILE: { "type": "UPDATE_PROFILE", "operatorName": "Nombre", "assistantName": "CoreTextil IA", "morningStart": "08:00", "lunchStart": "12:00", "lunchEnd": "13:00", "afternoonEnd": "17:00", "timeZone": "America/Montevideo (IANA opcional o \"auto\")" }
@@ -104,6 +109,7 @@ function buildContextBlock(params: {
   history: FieldChatMessage[];
   requestReport: boolean;
   catalogBlock: string;
+  requiresSatelliteApproval: boolean;
 }): string {
   const {
     persona,
@@ -118,6 +124,7 @@ function buildContextBlock(params: {
     history,
     requestReport,
     catalogBlock,
+    requiresSatelliteApproval,
   } = params;
 
   const yesterdayDate = getPreviousDateStr(todayDate);
@@ -203,6 +210,11 @@ function buildContextBlock(params: {
 - Hora local actual EXACTA (${timeZone}): ${currentTimeLabel}
 - Fecha local AYER (${timeZone}, usar si dice "ayer"): ${formatFullDateEs(yesterdayDate)} (${yesterdayDate})
 - Total ganado HOY (calculado exacto por código): $${totalToday.toLocaleString("es-CO")} COP (${todayOps.length} operaciones hoy)
+- Modo de rectificación: ${
+    requiresSatelliteApproval
+      ? "TALLER SATÉLITE AFILIADO (toda eliminación o corrección de operaciones genera solicitud PENDIENTE de aprobación del dueño del taller; NO cambia el saldo hasta ser aprobada)"
+      : "INDEPENDIENTE (taller NO afiliado a CoreTextil; el operario puede eliminar y corregir libremente con efecto inmediato)"
+  }
 - Solicitud explícita de reporte final: ${requestReport ? "SÍ — cita las cifras exactas del libro contable y pregunta solo lo faltante" : "NO"}
 
 LIBRO CONTABLE EXACTO CALCULADO POR CÓDIGO (CITA ESTAS CIFRAS EXACTAS — PROHIBIDO SUMAR DE MEMORIA):
@@ -409,6 +421,11 @@ export async function POST(request: Request) {
   }
 
   const includeAbbieCatalog = profile.role === "superadmin";
+  // Regla autoritativa de servidor:
+  // Caso 1: Operario independiente (sin satellite_owner_id) o jefe/superadmin -> rectificación libre inmediata.
+  // Caso 2: Operario afiliado a un taller satélite de CoreTextil -> rectificación requiere aprobación del dueño del taller.
+  const requiresSatelliteApproval =
+    profile.role === "operator" && Boolean(profile.satellite_owner_id);
 
   const operatorMachine =
     typeof body.operatorMachine === "string" && body.operatorMachine.trim()
@@ -476,6 +493,7 @@ export async function POST(request: Request) {
     history,
     requestReport,
     catalogBlock,
+    requiresSatelliteApproval,
   });
 
   const parts: Array<Record<string, unknown>> = [{ text: contextBlock }];
@@ -546,6 +564,7 @@ export async function POST(request: Request) {
       resolvedTimeZone: effectiveTimeZone,
       serverTodayDate: todayDate,
       serverTimeLabel: currentTimeLabel,
+      requiresSatelliteApproval,
       transcript: typeof parsed.transcript === "string" && parsed.transcript.trim() ? parsed.transcript.trim() : null,
       reply:
         typeof parsed.reply === "string" && parsed.reply.trim()

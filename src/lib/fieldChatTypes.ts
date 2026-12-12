@@ -190,6 +190,30 @@ export interface CustomModelRecipe {
   notes?: string;
 }
 
+export type RectificationChangeType = "delete" | "update_units" | "update_rate";
+export type RectificationStatus = "pending" | "approved" | "rejected";
+
+export interface FieldRectificationRequest {
+  id: string;
+  operationId: string;
+  lotName: string;
+  processName: string;
+  machine: string;
+  date: string;
+  changeType: RectificationChangeType;
+  previousUnits: number;
+  previousRateCop: number | null;
+  previousTotalCop: number;
+  proposedUnits?: number;
+  proposedRateCop?: number | null;
+  proposedTotalCop: number;
+  reason: string;
+  status: RectificationStatus;
+  requestedAt: string;
+  decidedAt?: string | null;
+  decidedByName?: string | null;
+}
+
 export interface AppliedActionSummary {
   type:
     | "OPEN_LOT"
@@ -198,6 +222,8 @@ export interface AppliedActionSummary {
     | "LOG_OPERATION"
     | "UPDATE_OPERATION_RATE"
     | "UPDATE_OPERATION_UNITS"
+    | "DELETE_OPERATION"
+    | "RECTIFICATION_PENDING"
     | "LOG_NOVELTY"
     | "SAVE_CUSTOM_RECIPE"
     | "UPDATE_PROFILE";
@@ -277,6 +303,7 @@ export type FieldNotebookAction =
       lotName?: string;
       processName?: string;
       rateCop: number;
+      reason?: string;
     }
   | {
       type: "UPDATE_OPERATION_UNITS";
@@ -284,6 +311,16 @@ export type FieldNotebookAction =
       lotName?: string;
       processName?: string;
       units: number;
+      reason?: string;
+    }
+  | {
+      type: "DELETE_OPERATION";
+      operationId?: string;
+      lotName?: string;
+      processName?: string;
+      units?: number | null;
+      date?: string;
+      reason?: string;
     }
   | {
       type: "LOG_NOVELTY";
@@ -324,8 +361,97 @@ export interface FieldNotebookState {
   messages: FieldChatMessage[];
   activeTimers?: ActiveOperationTimer[];
   customRecipes?: CustomModelRecipe[];
+  rectificationRequests?: FieldRectificationRequest[];
   profile?: OperatorPersonaProfile;
   primaryMachine: string;
+}
+
+/**
+ * Aplica la decisión del dueño del taller satélite (aprobar o rechazar) sobre una solicitud
+ * de rectificación del Cuaderno IA de forma 100% determinista e inmutable.
+ */
+export function applyRectificationDecision(
+  state: FieldNotebookState,
+  requestId: string,
+  decision: "approved" | "rejected",
+  decidedByName: string
+): {
+  ok: boolean;
+  error?: string;
+  alreadyDecided?: boolean;
+  nextState: FieldNotebookState;
+  updatedRequest?: FieldRectificationRequest;
+} {
+  const requests = [...(state.rectificationRequests ?? [])];
+  const reqIdx = requests.findIndex((r) => r.id === requestId);
+  if (reqIdx === -1) {
+    return { ok: false, error: "Solicitud de rectificación no encontrada.", nextState: state };
+  }
+
+  const req = requests[reqIdx];
+  if (req.status !== "pending") {
+    return { ok: true, alreadyDecided: true, nextState: state, updatedRequest: req };
+  }
+
+  const decidedAt = new Date().toISOString();
+  const updatedRequest: FieldRectificationRequest = {
+    ...req,
+    status: decision,
+    decidedAt,
+    decidedByName,
+  };
+  requests[reqIdx] = updatedRequest;
+
+  let operations = [...(state.operations ?? [])];
+  if (decision === "approved") {
+    if (req.changeType === "delete") {
+      operations = operations.filter((o) => o.id !== req.operationId);
+    } else if (req.changeType === "update_units" && typeof req.proposedUnits === "number" && req.proposedUnits > 0) {
+      operations = operations.map((o) => {
+        if (o.id !== req.operationId) return o;
+        const nextUnits = Math.round(req.proposedUnits!);
+        const nextTotal = o.rateCop !== null ? Math.round(o.rateCop * nextUnits) : 0;
+        return { ...o, units: nextUnits, totalCop: nextTotal };
+      });
+    } else if (req.changeType === "update_rate" && typeof req.proposedRateCop === "number" && req.proposedRateCop > 0) {
+      operations = operations.map((o) => {
+        if (o.id !== req.operationId) return o;
+        const nextRate = Math.round(req.proposedRateCop!);
+        return { ...o, rateCop: nextRate, totalCop: Math.round(nextRate * o.units) };
+      });
+    }
+  }
+
+  const actionDesc =
+    req.changeType === "delete"
+      ? `eliminación de ${req.processName} (${req.previousUnits} uds · $${req.previousTotalCop.toLocaleString("es-CO")} COP)`
+      : req.changeType === "update_units"
+        ? `cambio de unidades en ${req.processName} (${req.previousUnits} → ${req.proposedUnits} uds)`
+        : `cambio de tarifa en ${req.processName} ($${req.previousRateCop ?? 0} → $${req.proposedRateCop ?? 0})`;
+
+  const noticeText =
+    decision === "approved"
+      ? `✅ Rectificación APROBADA por ${decidedByName}: se aplicó la ${actionDesc} en ${req.lotName}. Tu libro contable ya fue actualizado.`
+      : `❌ Rectificación RECHAZADA por ${decidedByName}: no se aplicó la ${actionDesc} en ${req.lotName}. Tu registro original se mantiene sin cambios.`;
+
+  const noticeMsg: FieldChatMessage = {
+    id: `msg_rect_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    role: "assistant",
+    text: noticeText,
+    timeLabel: decidedAt.slice(11, 16),
+    date: req.date,
+  };
+
+  return {
+    ok: true,
+    updatedRequest,
+    nextState: {
+      ...state,
+      operations,
+      rectificationRequests: requests,
+      messages: [...(state.messages ?? []), noticeMsg],
+    },
+  };
 }
 
 function parseHhMmToMinutes(hhmm: string | undefined, fallbackMin: number): number {

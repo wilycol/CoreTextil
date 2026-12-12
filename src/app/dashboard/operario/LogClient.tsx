@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { formatCop } from "@/lib/cop";
 import { logProduction } from "./actions";
 import { requestChangeAction, decideChangeAction } from "./changeActions";
@@ -76,6 +76,7 @@ export type FieldChatUserContext = {
   fullName?: string | null;
   defaultMachine?: string | null;
   enableAbbieCatalog?: boolean;
+  isAffiliatedToSatellite?: boolean;
 };
 
 export default function LogClient({
@@ -485,14 +486,87 @@ function MarkingPanel({
    el operario solicita corregir/eliminar y el dueño del taller
    aprueba o rechaza. Nada cambia con una sola parte.
    ============================================================ */
+type AiRectificationRow = {
+  id: string;
+  operatorId: string;
+  operatorName: string;
+  lotName: string;
+  processName: string;
+  date: string;
+  changeType: "delete" | "update_units" | "update_rate";
+  previousUnits: number;
+  previousRateCop: number | null;
+  previousTotalCop: number;
+  proposedUnits?: number;
+  proposedRateCop?: number | null;
+  proposedTotalCop: number;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+};
+
 function AffiliatedLogbook({ data }: { data: MarkingData }) {
   const [pending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [editLog, setEditLog] = useState<LogRow | null>(null);
   const [editUnits, setEditUnits] = useState("");
   const [editReason, setEditReason] = useState("");
+  const [aiPendingReqs, setAiPendingReqs] = useState<AiRectificationRow[]>([]);
+  const [aiBusyId, setAiBusyId] = useState<string | null>(null);
 
-  const isOwner = data.role === "satellite_owner";
+  const isOwner = data.role === "satellite_owner" || data.role === "factory_admin";
+
+  useEffect(() => {
+    if (!isOwner) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/v1/ai/field-notebook/rectifications");
+        if (!res.ok) return;
+        const json = await res.json();
+        if (!cancelled && json?.ok && Array.isArray(json.data?.pending)) {
+          setAiPendingReqs(json.data.pending as AiRectificationRow[]);
+        }
+      } catch {
+        // silencioso
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwner]);
+
+  async function decideAiRectification(row: AiRectificationRow, decision: "approved" | "rejected") {
+    setFeedback(null);
+    setAiBusyId(row.id);
+    try {
+      const res = await fetch("/api/v1/ai/field-notebook/rectifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operatorId: row.operatorId,
+          requestId: row.id,
+          decision,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json?.ok) {
+        setAiPendingReqs((prev) => prev.filter((item) => item.id !== row.id));
+        setFeedback({
+          ok: true,
+          text:
+            decision === "approved"
+              ? `✅ Rectificación del Cuaderno IA de ${row.operatorName} aprobada y aplicada.`
+              : `❌ Rectificación del Cuaderno IA de ${row.operatorName} rechazada.`,
+        });
+      } else {
+        setFeedback({ ok: false, text: json?.error || "No se pudo procesar la rectificación IA." });
+      }
+    } catch {
+      setFeedback({ ok: false, text: "Error de red al procesar la rectificación del Cuaderno IA." });
+    } finally {
+      setAiBusyId(null);
+    }
+  }
   const todayStr = new Date().toISOString().slice(0, 10);
   const myLogs = data.logbookLogs.filter((l) => l.loggedAt === todayStr);
   const walletToday = myLogs.reduce((acc, l) => acc + l.earned, 0);
@@ -567,14 +641,47 @@ function AffiliatedLogbook({ data }: { data: MarkingData }) {
       {isOwner && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 p-5">
           <h3 className="font-bold text-amber-200">
-            🕊️ Solicitudes de corrección de mi equipo ({data.pendingRequests.length} pendientes)
+            🕊️ Solicitudes de corrección de mi equipo ({data.pendingRequests.length + aiPendingReqs.length} pendientes)
           </h3>
-          {data.pendingRequests.length === 0 ? (
+          {data.pendingRequests.length === 0 && aiPendingReqs.length === 0 ? (
             <p className="mt-2 text-xs text-slate-400">
               No hay solicitudes de cambio pendientes de tus operarios.
             </p>
           ) : (
             <div className="mt-3 space-y-2">
+              {aiPendingReqs.map((r) => (
+                <div key={r.id} className="rounded-xl border border-cyan-500/30 bg-slate-950/70 p-3 text-xs">
+                  <p className="font-semibold text-cyan-200">
+                    🤖 Cuaderno IA · {r.operatorName} ·{" "}
+                    {r.changeType === "delete"
+                      ? `Eliminar ${r.processName} (${r.previousUnits} uds · ${formatCop(r.previousTotalCop)})`
+                      : r.changeType === "update_units"
+                        ? `Corregir ${r.processName}: ${r.previousUnits} → ${r.proposedUnits} uds`
+                        : `Corregir tarifa ${r.processName}: ${formatCop(r.previousRateCop ?? 0)} → ${formatCop(r.proposedRateCop ?? 0)}`}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    📦 {r.lotName} · 📅 {r.date} · 📝 {r.reason}
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      disabled={aiBusyId === r.id}
+                      onClick={() => decideAiRectification(r, "approved")}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+                    >
+                      ✅ Aprobar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiBusyId === r.id}
+                      onClick={() => decideAiRectification(r, "rejected")}
+                      className="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      ✕ Rechazar
+                    </button>
+                  </div>
+                </div>
+              ))}
               {data.pendingRequests.map((r) => (
                 <div key={r.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
                   <p className="font-semibold text-slate-200">

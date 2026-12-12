@@ -30,6 +30,7 @@ import {
   type FieldNotebookAction,
   type FieldNotebookState,
   type FieldOperation,
+  type FieldRectificationRequest,
   type LotLocationStatus,
   type OperatorPersonaProfile,
 } from "@/lib/fieldChatTypes";
@@ -38,6 +39,7 @@ export interface FieldChatUserContext {
   fullName?: string | null;
   defaultMachine?: string | null;
   enableAbbieCatalog?: boolean;
+  isAffiliatedToSatellite?: boolean;
 }
 
 const MACHINES = [
@@ -56,6 +58,7 @@ function buildDefaultState(userContext?: FieldChatUserContext): FieldNotebookSta
     messages: [],
     activeTimers: [],
     customRecipes: [],
+    rectificationRequests: [],
     profile: buildDefaultProfileForUser(userContext?.fullName),
     primaryMachine: userContext?.defaultMachine?.trim() || "Plana",
   };
@@ -122,6 +125,9 @@ function loadChatState(
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
       activeTimers: Array.isArray(parsed.activeTimers) ? parsed.activeTimers : [],
       customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
+      rectificationRequests: Array.isArray(parsed.rectificationRequests)
+        ? parsed.rectificationRequests
+        : [],
       profile: safeProfile,
       primaryMachine,
     };
@@ -177,21 +183,134 @@ function findMatchingLot(lots: FieldLot[], lotId?: string, lotName?: string): Fi
   return lots.find((l) => l.status === "en_mi_mesa") || lots[0];
 }
 
+function findTargetOperation(
+  operations: FieldOperation[],
+  criteria: {
+    operationId?: string;
+    lotName?: string;
+    processName?: string;
+    units?: number | null;
+    date?: string;
+  }
+): FieldOperation | undefined {
+  if (criteria.operationId) {
+    const byId = operations.find((o) => o.id === criteria.operationId);
+    if (byId) return byId;
+  }
+  const procNeedle = (criteria.processName || "").toLowerCase().trim();
+  const lotNeedle = (criteria.lotName || "").toLowerCase().trim();
+  const unitsTarget =
+    typeof criteria.units === "number" && criteria.units > 0 ? Math.round(criteria.units) : null;
+  const dateTarget = criteria.date?.trim() || null;
+
+  // 1. Coincidencia estricta (bulto + proceso + unidades + fecha)
+  const exact = operations.find((o) => {
+    const matchLot =
+      !lotNeedle ||
+      o.lotName.toLowerCase().includes(lotNeedle) ||
+      lotNeedle.includes(o.lotName.toLowerCase());
+    const matchProc =
+      !procNeedle ||
+      o.processName.toLowerCase().includes(procNeedle) ||
+      procNeedle.includes(o.processName.toLowerCase());
+    const matchUnits = unitsTarget === null || o.units === unitsTarget;
+    const matchDate = !dateTarget || o.date === dateTarget;
+    return matchLot && matchProc && matchUnits && matchDate;
+  });
+  if (exact) return exact;
+
+  // 2. Coincidencia relajada (por unidades o proceso o bulto, priorizando la operación más reciente)
+  return operations.find((o) => {
+    const matchLot =
+      !lotNeedle ||
+      o.lotName.toLowerCase().includes(lotNeedle) ||
+      lotNeedle.includes(o.lotName.toLowerCase());
+    const matchProc =
+      !procNeedle ||
+      o.processName.toLowerCase().includes(procNeedle) ||
+      procNeedle.includes(o.processName.toLowerCase());
+    return matchLot && matchProc;
+  });
+}
+
 function applyActionsToState(
   prev: FieldNotebookState,
   actions: FieldNotebookAction[],
-  ctx: { todayDate: string; timeLabel: string; timeZone: string; attachedPhoto: string | null }
+  ctx: {
+    todayDate: string;
+    timeLabel: string;
+    timeZone: string;
+    attachedPhoto: string | null;
+    requiresSatelliteApproval: boolean;
+  }
 ): { nextState: FieldNotebookState; summaries: AppliedActionSummary[] } {
   const lots = [...prev.lots];
   const operations = [...prev.operations];
   const novelties = [...prev.novelties];
   const activeTimers: ActiveOperationTimer[] = [...(prev.activeTimers ?? [])];
   const customRecipes: CustomModelRecipe[] = [...(prev.customRecipes ?? [])];
+  const rectificationRequests: FieldRectificationRequest[] = [...(prev.rectificationRequests ?? [])];
   let profile: OperatorPersonaProfile = {
     ...buildDefaultProfileForUser(),
     ...(prev.profile ?? {}),
   };
   const summaries: AppliedActionSummary[] = [];
+
+  const enqueueRectification = (params: {
+    targetOp: FieldOperation;
+    changeType: "delete" | "update_units" | "update_rate";
+    proposedUnits?: number;
+    proposedRateCop?: number | null;
+    proposedTotalCop: number;
+    reason: string;
+  }) => {
+    const alreadyPending = rectificationRequests.find(
+      (r) => r.operationId === params.targetOp.id && r.status === "pending"
+    );
+    if (alreadyPending) {
+      summaries.push({
+        type: "RECTIFICATION_PENDING",
+        operationId: params.targetOp.id,
+        label: `⏳ Rectificación ya pendiente: ${params.targetOp.processName}`,
+        detail: `${params.targetOp.lotName} · Esperando aprobación del dueño del taller satélite`,
+      });
+      return;
+    }
+
+    const req: FieldRectificationRequest = {
+      id: makeId("rect"),
+      operationId: params.targetOp.id,
+      lotName: params.targetOp.lotName,
+      processName: params.targetOp.processName,
+      machine: params.targetOp.machine,
+      date: params.targetOp.date,
+      changeType: params.changeType,
+      previousUnits: params.targetOp.units,
+      previousRateCop: params.targetOp.rateCop,
+      previousTotalCop: params.targetOp.totalCop,
+      proposedUnits: params.proposedUnits,
+      proposedRateCop: params.proposedRateCop,
+      proposedTotalCop: params.proposedTotalCop,
+      reason: params.reason.trim() || "Rectificación solicitada por el operario en Cuaderno IA",
+      status: "pending",
+      requestedAt: new Date().toISOString(),
+    };
+    rectificationRequests.unshift(req);
+
+    const actionText =
+      params.changeType === "delete"
+        ? `Eliminar ${params.targetOp.units} uds (${formatCop(params.targetOp.totalCop)})`
+        : params.changeType === "update_units"
+          ? `Cambiar cantidad ${params.targetOp.units} → ${params.proposedUnits} uds`
+          : `Cambiar tarifa ${formatCop(params.targetOp.rateCop ?? 0)} → ${formatCop(params.proposedRateCop ?? 0)}`;
+
+    summaries.push({
+      type: "RECTIFICATION_PENDING",
+      operationId: params.targetOp.id,
+      label: `⏳ Rectificación PENDIENTE: ${params.targetOp.processName}`,
+      detail: `${params.targetOp.lotName} · ${actionText} · Requiere aprobación del dueño del taller satélite`,
+    });
+  };
 
   for (const act of actions) {
     if (!act || typeof act !== "object") continue;
@@ -451,20 +570,26 @@ function applyActionsToState(
       const rateCop = Math.round(Number(act.rateCop) || 0);
       if (rateCop <= 0) continue;
 
-      let targetOp = act.operationId ? operations.find((o) => o.id === act.operationId) : undefined;
-      if (!targetOp) {
-        const procNeedle = (act.processName || "").toLowerCase().trim();
-        const lotNeedle = (act.lotName || "").toLowerCase().trim();
-        targetOp = operations.find((o) => {
-          const matchLot = !lotNeedle || o.lotName.toLowerCase().includes(lotNeedle);
-          const matchProc = !procNeedle || o.processName.toLowerCase().includes(procNeedle);
-          return matchLot && matchProc;
-        });
-      }
+      const targetOp = findTargetOperation(operations, {
+        operationId: act.operationId,
+        lotName: act.lotName,
+        processName: act.processName,
+      });
       if (!targetOp) continue;
 
-      const idx = operations.findIndex((o) => o.id === targetOp!.id);
       const totalCop = Math.round(rateCop * targetOp.units);
+      if (ctx.requiresSatelliteApproval) {
+        enqueueRectification({
+          targetOp,
+          changeType: "update_rate",
+          proposedRateCop: rateCop,
+          proposedTotalCop: totalCop,
+          reason: act.reason || "Corrección de tarifa solicitada al Cuaderno IA",
+        });
+        continue;
+      }
+
+      const idx = operations.findIndex((o) => o.id === targetOp.id);
       operations[idx] = { ...targetOp, rateCop, totalCop };
       summaries.push({
         type: "UPDATE_OPERATION_RATE",
@@ -480,20 +605,26 @@ function applyActionsToState(
       const units = Math.round(Number(act.units) || 0);
       if (units <= 0) continue;
 
-      let targetOp = act.operationId ? operations.find((o) => o.id === act.operationId) : undefined;
-      if (!targetOp) {
-        const procNeedle = (act.processName || "").toLowerCase().trim();
-        const lotNeedle = (act.lotName || "").toLowerCase().trim();
-        targetOp = operations.find((o) => {
-          const matchLot = !lotNeedle || o.lotName.toLowerCase().includes(lotNeedle);
-          const matchProc = !procNeedle || o.processName.toLowerCase().includes(procNeedle);
-          return matchLot && matchProc;
-        });
-      }
+      const targetOp = findTargetOperation(operations, {
+        operationId: act.operationId,
+        lotName: act.lotName,
+        processName: act.processName,
+      });
       if (!targetOp) continue;
 
-      const idx = operations.findIndex((o) => o.id === targetOp!.id);
       const totalCop = targetOp.rateCop !== null ? Math.round(targetOp.rateCop * units) : 0;
+      if (ctx.requiresSatelliteApproval) {
+        enqueueRectification({
+          targetOp,
+          changeType: "update_units",
+          proposedUnits: units,
+          proposedTotalCop: totalCop,
+          reason: act.reason || "Corrección de unidades solicitada al Cuaderno IA",
+        });
+        continue;
+      }
+
+      const idx = operations.findIndex((o) => o.id === targetOp.id);
       operations[idx] = { ...targetOp, units, totalCop };
       summaries.push({
         type: "UPDATE_OPERATION_UNITS",
@@ -504,6 +635,41 @@ function applyActionsToState(
         }`,
         amountCop: targetOp.rateCop !== null ? totalCop : null,
       });
+      continue;
+    }
+
+    if (act.type === "DELETE_OPERATION") {
+      const targetOp = findTargetOperation(operations, {
+        operationId: act.operationId,
+        lotName: act.lotName,
+        processName: act.processName,
+        units: act.units,
+        date: act.date,
+      });
+      if (!targetOp) continue;
+
+      if (ctx.requiresSatelliteApproval) {
+        enqueueRectification({
+          targetOp,
+          changeType: "delete",
+          proposedUnits: 0,
+          proposedTotalCop: 0,
+          reason: act.reason || "Eliminación solicitada por el operario en Cuaderno IA",
+        });
+        continue;
+      }
+
+      const idx = operations.findIndex((o) => o.id === targetOp.id);
+      if (idx >= 0) {
+        operations.splice(idx, 1);
+        summaries.push({
+          type: "DELETE_OPERATION",
+          operationId: targetOp.id,
+          label: `🗑️ Operación eliminada: ${targetOp.processName}`,
+          detail: `${targetOp.lotName} · ${targetOp.units} uds eliminadas (-${formatCop(targetOp.totalCop)})`,
+          amountCop: targetOp.totalCop > 0 ? -targetOp.totalCop : null,
+        });
+      }
       continue;
     }
 
@@ -597,7 +763,16 @@ function applyActionsToState(
   }
 
   return {
-    nextState: { ...prev, lots, operations, novelties, activeTimers, customRecipes, profile },
+    nextState: {
+      ...prev,
+      lots,
+      operations,
+      novelties,
+      activeTimers,
+      customRecipes,
+      rectificationRequests,
+      profile,
+    },
     summaries,
   };
 }
@@ -647,6 +822,7 @@ export default function FieldNotebookChat({
 }) {
   const storageKey = `coretextil_field_chat_${storageSuffix}`;
   const includeAbbieCatalog = Boolean(userContext?.enableAbbieCatalog);
+  const isAffiliatedToSatellite = Boolean(userContext?.isAffiliatedToSatellite);
   const defaultProfile = useMemo(
     () => buildDefaultProfileForUser(userContext?.fullName),
     [userContext?.fullName]
@@ -792,6 +968,9 @@ export default function FieldNotebookChat({
                 customRecipes: Array.isArray(remote.customRecipes)
                   ? remote.customRecipes
                   : local.customRecipes ?? [],
+                rectificationRequests: Array.isArray(remote.rectificationRequests)
+                  ? remote.rectificationRequests
+                  : local.rectificationRequests ?? [],
                 profile: safeRemoteProfile,
                 primaryMachine: safePrimaryMachine,
               };
@@ -976,6 +1155,7 @@ export default function FieldNotebookChat({
           resolvedTimeZone?: string;
           serverTodayDate?: string;
           serverTimeLabel?: string;
+          requiresSatelliteApproval?: boolean;
           transcript?: string | null;
           reply: string;
           actions: FieldNotebookAction[];
@@ -1029,6 +1209,10 @@ export default function FieldNotebookChat({
             timeLabel: authoritativeTime,
             timeZone: authoritativeTz,
             attachedPhoto: photoPayload?.dataUrl ?? null,
+            requiresSatelliteApproval:
+              typeof data.requiresSatelliteApproval === "boolean"
+                ? data.requiresSatelliteApproval
+                : isAffiliatedToSatellite,
           }
         );
 
@@ -1135,6 +1319,39 @@ export default function FieldNotebookChat({
   }
 
   function updateOperationInline(opId: string, patch: { units?: number; rateCop?: number | null }) {
+    if (isAffiliatedToSatellite) {
+      const targetOp = state.operations.find((o) => o.id === opId);
+      if (!targetOp) return;
+      const reason = prompt("Tu taller está afiliado a CoreTextil. Motivo de la rectificación (requiere aprobación del dueño):", "Corrección de anotación");
+      if (reason === null) return;
+      const isRate = patch.rateCop !== undefined && patch.rateCop !== null && patch.rateCop > 0;
+      const nextUnits = typeof patch.units === "number" && patch.units > 0 ? Math.round(patch.units) : targetOp.units;
+      const nextRate = isRate ? Math.round(patch.rateCop!) : targetOp.rateCop;
+      const proposedTotal = nextRate !== null ? Math.round(nextRate * nextUnits) : 0;
+      const req: FieldRectificationRequest = {
+        id: makeId("rect"),
+        operationId: targetOp.id,
+        lotName: targetOp.lotName,
+        processName: targetOp.processName,
+        machine: targetOp.machine,
+        date: targetOp.date,
+        changeType: isRate ? "update_rate" : "update_units",
+        previousUnits: targetOp.units,
+        previousRateCop: targetOp.rateCop,
+        previousTotalCop: targetOp.totalCop,
+        proposedUnits: isRate ? undefined : nextUnits,
+        proposedRateCop: isRate ? nextRate : undefined,
+        proposedTotalCop: proposedTotal,
+        reason: reason.trim() || "Corrección solicitada por el operario",
+        status: "pending",
+        requestedAt: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        rectificationRequests: [req, ...(prev.rectificationRequests ?? []).filter((r) => !(r.operationId === opId && r.status === "pending"))],
+      }));
+      return;
+    }
     setState((prev) => ({
       ...prev,
       operations: prev.operations.map((o) => {
@@ -1152,6 +1369,37 @@ export default function FieldNotebookChat({
   }
 
   function deleteOperation(opId: string) {
+    if (isAffiliatedToSatellite) {
+      const targetOp = state.operations.find((o) => o.id === opId);
+      if (!targetOp) return;
+      const reason = prompt(
+        `Tu taller está afiliado a CoreTextil. Escribe el motivo para solicitar eliminar "${targetOp.processName}" (${targetOp.units} uds). Quedará PENDIENTE de aprobación del dueño del taller:`,
+        "Anotación registrada por error"
+      );
+      if (reason === null) return;
+      const req: FieldRectificationRequest = {
+        id: makeId("rect"),
+        operationId: targetOp.id,
+        lotName: targetOp.lotName,
+        processName: targetOp.processName,
+        machine: targetOp.machine,
+        date: targetOp.date,
+        changeType: "delete",
+        previousUnits: targetOp.units,
+        previousRateCop: targetOp.rateCop,
+        previousTotalCop: targetOp.totalCop,
+        proposedUnits: 0,
+        proposedTotalCop: 0,
+        reason: reason.trim() || "Eliminación solicitada por el operario",
+        status: "pending",
+        requestedAt: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        rectificationRequests: [req, ...(prev.rectificationRequests ?? []).filter((r) => !(r.operationId === opId && r.status === "pending"))],
+      }));
+      return;
+    }
     if (!confirm("¿Eliminar este registro de operación?")) return;
     setState((prev) => ({
       ...prev,
@@ -1435,6 +1683,36 @@ export default function FieldNotebookChat({
             </p>
           </div>
         </div>
+
+        {/* Solicitudes de rectificación pendientes (Modo Taller Satélite Afiliado) */}
+        {(state.rectificationRequests ?? []).filter((r) => r.status === "pending").length > 0 && (
+          <div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-950/35 p-3 space-y-1.5">
+            <p className="text-[11px] font-bold text-amber-300">
+              ⏳ {(state.rectificationRequests ?? []).filter((r) => r.status === "pending").length}{" "}
+              rectificación(es) PENDIENTE(S) de aprobación del dueño de tu taller satélite:
+            </p>
+            {(state.rectificationRequests ?? [])
+              .filter((r) => r.status === "pending")
+              .slice(0, 4)
+              .map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-lg border border-amber-500/20 bg-slate-950/70 px-2.5 py-1.5 text-[11px] text-amber-100/90"
+                >
+                  <span className="font-bold">
+                    {r.changeType === "delete"
+                      ? `Eliminar ${r.processName} (${r.previousUnits} uds · ${formatCop(r.previousTotalCop)})`
+                      : r.changeType === "update_units"
+                        ? `Corregir ${r.processName}: ${r.previousUnits} → ${r.proposedUnits} uds`
+                        : `Corregir tarifa ${r.processName}: ${formatCop(r.previousRateCop ?? 0)} → ${formatCop(r.proposedRateCop ?? 0)}`}
+                  </span>
+                  <span className="block text-[10px] text-slate-400">
+                    {r.lotName} · Motivo: {r.reason}
+                  </span>
+                </div>
+              ))}
+          </div>
+        )}
 
         {/* Cronómetros automáticos en curso (trazabilidad inicio → fin) */}
         {activeTimers.length > 0 && (

@@ -262,6 +262,7 @@ export default async function OperatorLogPage({
         fullName: profile.full_name,
         defaultMachine,
         enableAbbieCatalog: isSuperAdmin,
+        isAffiliatedToSatellite: profile.role === "operator" && Boolean(profile.satellite_owner_id),
       }}
     />
   );
