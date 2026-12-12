@@ -17,7 +17,7 @@ async function loadSuperAdminDataset() {
   const admin = getAdminSupabase();
   const client = admin ?? (await createClient());
 
-  const [{ data: profiles }, { data: sessions }, incidentsRes] = await Promise.all([
+  const [{ data: profiles }, { data: sessions }, incidentsRes, ticketsRes] = await Promise.all([
     client
       .from("profiles")
       .select("id, full_name, email, role, satellite_owner_id, tenant_id, created_at, last_seen_at")
@@ -32,6 +32,13 @@ async function loadSuperAdminDataset() {
       .from("ai_qa_incidents")
       .select("id, fingerprint, status, notes, detected_at, resolved_at")
       .limit(500),
+    client
+      .from("support_tickets")
+      .select(
+        "id, user_id, user_name, user_email, role, type, severity, title, description, page_url, attachment_url, status, created_at"
+      )
+      .order("created_at", { ascending: false })
+      .limit(200),
   ]);
 
   const incidentsTableReady = !incidentsRes.error;
@@ -65,6 +72,21 @@ async function loadSuperAdminDataset() {
     }>,
     incidentsTableReady,
     incidentStatusMap,
+    supportTickets: (!ticketsRes.error && Array.isArray(ticketsRes.data) ? ticketsRes.data : []) as Array<{
+      id: string;
+      user_id: string | null;
+      user_name: string | null;
+      user_email: string;
+      role: string | null;
+      type: "bug" | "feature_request" | "improvement" | "question";
+      severity: "low" | "medium" | "high" | "critical";
+      title: string;
+      description: string;
+      page_url: string | null;
+      attachment_url: string | null;
+      status: "open" | "in_review" | "resolved" | "closed";
+      created_at: string;
+    }>,
   };
 }
 
@@ -76,7 +98,8 @@ export async function GET() {
   }
 
   try {
-    const { profiles, sessions, incidentsTableReady, incidentStatusMap } = await loadSuperAdminDataset();
+    const { profiles, sessions, incidentsTableReady, incidentStatusMap, supportTickets } =
+      await loadSuperAdminDataset();
     const sessionMap = new Map(sessions.map((s) => [s.user_id, s]));
     const nowMs = Date.now();
     const FIVE_MIN = 5 * 60 * 1000;
@@ -191,9 +214,12 @@ export async function GET() {
         totalTrackedCop,
         openCriticalFindings: allFindings.filter((f) => f.status === "open" && f.severity === "critical").length,
         openWarningFindings: allFindings.filter((f) => f.status === "open" && f.severity === "warning").length,
+        openTicketsCount: supportTickets.filter((t) => t.status === "open" || t.status === "in_review").length,
+        totalTicketsCount: supportTickets.length,
         roleCounts,
       },
       findings: allFindings,
+      supportTickets,
       users,
     });
   } catch (err: unknown) {
@@ -294,6 +320,26 @@ export async function POST(request: Request) {
 
     if (error) return fail(error.message, 500);
     return ok({ fingerprint, status });
+  }
+
+  if (action === "update_ticket_status") {
+    const ticketId = typeof body.ticketId === "string" ? body.ticketId.trim() : "";
+    const status =
+      body.status === "open" ||
+      body.status === "in_review" ||
+      body.status === "resolved" ||
+      body.status === "closed"
+        ? body.status
+        : null;
+    if (!ticketId || !status) return fail("Parámetros de ticket inválidos.");
+
+    const { error } = await client
+      .from("support_tickets")
+      .update({ status })
+      .eq("id", ticketId);
+
+    if (error) return fail(error.message, 500);
+    return ok({ ticketId, status });
   }
 
   return fail("Acción no reconocida.");

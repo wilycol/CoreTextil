@@ -30,6 +30,39 @@ interface SuperAdminUserRow {
   }>;
 }
 
+interface SupportTicketItem {
+  id: string;
+  user_id: string | null;
+  user_name: string | null;
+  user_email: string;
+  role: string | null;
+  type: "bug" | "feature_request" | "improvement" | "question";
+  severity: "low" | "medium" | "high" | "critical";
+  title: string;
+  description: string;
+  page_url: string | null;
+  attachment_url: string | null;
+  status: "open" | "in_review" | "resolved" | "closed";
+  created_at: string;
+}
+
+const TICKET_TYPE_LABELS: Record<SupportTicketItem["type"], string> = {
+  bug: "🐞 Falla Técnica",
+  feature_request: "💡 Nueva Función",
+  improvement: "✨ Sugerencia",
+  question: "❓ Ayuda / Consulta",
+};
+
+const TICKET_STATUS_META: Record<
+  SupportTicketItem["status"],
+  { label: string; badgeClass: string }
+> = {
+  open: { label: "Abierto", badgeClass: "bg-red-500/20 text-red-300 border-red-500/40" },
+  in_review: { label: "En revisión", badgeClass: "bg-amber-500/20 text-amber-200 border-amber-500/40" },
+  resolved: { label: "Resuelto", badgeClass: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" },
+  closed: { label: "Cerrado", badgeClass: "bg-slate-700/60 text-slate-300 border-slate-600" },
+};
+
 interface OverviewPayload {
   generatedAt: string;
   incidentsTableReady: boolean;
@@ -42,9 +75,12 @@ interface OverviewPayload {
     totalTrackedCop: number;
     openCriticalFindings: number;
     openWarningFindings: number;
+    openTicketsCount: number;
+    totalTicketsCount: number;
     roleCounts: Record<string, number>;
   };
   findings: QaFinding[];
+  supportTickets: SupportTicketItem[];
   users: SuperAdminUserRow[];
 }
 
@@ -53,8 +89,11 @@ export default function SuperAdminClient() {
   const [loading, setLoading] = useState(true);
   const [auditing, setAuditing] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
-  const [tab, setTab] = useState<"qa" | "users">("qa");
+  const [tab, setTab] = useState<"qa" | "tickets" | "users">("qa");
   const [sevFilter, setSevFilter] = useState<"all" | "critical" | "warning">("all");
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<"active" | "all" | "closed">("active");
+  const [ticketTypeFilter, setTicketTypeFilter] = useState<"all" | SupportTicketItem["type"]>("all");
+  const [updatingTicketId, setUpdatingTicketId] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
   const fetchOverview = useCallback(async (showSpinner = true) => {
@@ -154,11 +193,64 @@ export default function SuperAdminClient() {
     }
   }
 
+  async function updateTicketStatus(
+    ticketId: string,
+    status: SupportTicketItem["status"]
+  ) {
+    setUpdatingTicketId(ticketId);
+    try {
+      const res = await fetch("/api/v1/superadmin/overview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_ticket_status",
+          ticketId,
+          status,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json?.ok) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const nextTickets = prev.supportTickets.map((t) =>
+            t.id === ticketId ? { ...t, status } : t
+          );
+          return {
+            ...prev,
+            supportTickets: nextTickets,
+            kpis: {
+              ...prev.kpis,
+              openTicketsCount: nextTickets.filter(
+                (t) => t.status === "open" || t.status === "in_review"
+              ).length,
+            },
+          };
+        });
+      } else {
+        setBanner(json?.error || "No se pudo actualizar el estado del ticket.");
+      }
+    } finally {
+      setUpdatingTicketId(null);
+    }
+  }
+
   const selectedUser = data?.users.find((u) => u.id === selectedUserId) ?? null;
   const visibleFindings = (data?.findings ?? []).filter((f) => {
     if (f.status === "resolved" || f.status === "ignored") return false;
     if (sevFilter === "all") return true;
     return f.severity === sevFilter;
+  });
+  const visibleTickets = (data?.supportTickets ?? []).filter((t) => {
+    if (ticketStatusFilter === "active" && t.status !== "open" && t.status !== "in_review") {
+      return false;
+    }
+    if (ticketStatusFilter === "closed" && t.status !== "resolved" && t.status !== "closed") {
+      return false;
+    }
+    if (ticketTypeFilter !== "all" && t.type !== ticketTypeFilter) {
+      return false;
+    }
+    return true;
   });
 
   if (loading && !data) {
@@ -218,7 +310,7 @@ export default function SuperAdminClient() {
 
       {/* KPIs */}
       {data && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/25 p-4">
             <p className="text-[11px] font-semibold text-emerald-300/80 flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -236,42 +328,71 @@ export default function SuperAdminClient() {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-red-500/30 bg-red-950/20 p-4">
+          <button
+            type="button"
+            onClick={() => setTab("tickets")}
+            className={`text-left rounded-2xl border p-4 transition ${
+              data.kpis.openTicketsCount > 0
+                ? "border-amber-500/40 bg-amber-950/25 hover:border-amber-400"
+                : "border-slate-800 bg-slate-900/70 hover:border-cyan-500/40"
+            }`}
+          >
+            <p className="text-[11px] font-semibold text-amber-300/90">🎫 Tickets Abiertos</p>
+            <p className="text-3xl font-black text-amber-400 mt-1">{data.kpis.openTicketsCount}</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Total recibidos: {data.kpis.totalTicketsCount}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab("qa")}
+            className="text-left rounded-2xl border border-red-500/30 bg-red-950/20 p-4 hover:border-red-400 transition"
+          >
             <p className="text-[11px] font-semibold text-red-300/90">Fallas IA Abiertas</p>
             <p className="text-3xl font-black text-red-400 mt-1">
               {data.kpis.openCriticalFindings}
               <span className="text-sm font-bold text-amber-300 ml-2">+{data.kpis.openWarningFindings} warn</span>
             </p>
             <p className="text-[11px] text-slate-400 mt-0.5">Chats auditados: {data.kpis.activeChatSessions}</p>
-          </div>
+          </button>
 
-          <div className="rounded-2xl border border-cyan-500/30 bg-cyan-950/20 p-4">
+          <div className="rounded-2xl border border-cyan-500/30 bg-cyan-950/20 p-4 col-span-2 sm:col-span-1">
             <p className="text-[11px] font-semibold text-cyan-300/80">Producción en Cuaderno IA</p>
             <p className="text-2xl font-black text-cyan-300 mt-1">{formatCop(data.kpis.totalTrackedCop)}</p>
-            <p className="text-[11px] text-slate-400 mt-0.5">{data.kpis.totalOperations} operaciones registradas</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">{data.kpis.totalOperations} operaciones</p>
           </div>
         </div>
       )}
 
       {/* Tabs */}
-      <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-1">
+      <div className="flex flex-wrap gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
         <button
           type="button"
           onClick={() => setTab("qa")}
-          className={`flex-1 rounded-lg py-2.5 text-xs font-extrabold transition ${
+          className={`flex-1 min-w-[140px] rounded-lg py-2.5 px-2 text-xs font-extrabold transition ${
             tab === "qa" ? "bg-red-600/90 text-white" : "text-slate-400 hover:text-white"
           }`}
         >
-          🚨 Agente Supervisor QA ({visibleFindings.length} abiertas)
+          🚨 Agente Supervisor QA ({visibleFindings.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("tickets")}
+          className={`flex-1 min-w-[140px] rounded-lg py-2.5 px-2 text-xs font-extrabold transition ${
+            tab === "tickets" ? "bg-amber-600 text-white" : "text-slate-400 hover:text-white"
+          }`}
+        >
+          🎫 Tickets de Usuarios ({data?.kpis.openTicketsCount ?? 0} abiertos)
         </button>
         <button
           type="button"
           onClick={() => setTab("users")}
-          className={`flex-1 rounded-lg py-2.5 text-xs font-extrabold transition ${
+          className={`flex-1 min-w-[140px] rounded-lg py-2.5 px-2 text-xs font-extrabold transition ${
             tab === "users" ? "bg-cyan-600 text-white" : "text-slate-400 hover:text-white"
           }`}
         >
-          👥 Usuarios & Visor de Chats ({data?.users.length ?? 0})
+          👥 Usuarios & Chats ({data?.users.length ?? 0})
         </button>
       </div>
 
@@ -367,7 +488,195 @@ export default function SuperAdminClient() {
         </div>
       )}
 
-      {/* Tab 2: Users + Read-Only Chat Inspector */}
+      {/* Tab 2: Tickets de Usuarios (Ayuda, Sugerencias y Reporte de Fallas) */}
+      {tab === "tickets" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "active", label: "🔔 Abiertos / En revisión" },
+                  { id: "all", label: "Todos" },
+                  { id: "closed", label: "✅ Resueltos / Cerrados" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setTicketStatusFilter(f.id)}
+                  className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
+                    ticketStatusFilter === f.id
+                      ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                      : "border-slate-700 bg-slate-900 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "all", label: "Todos los tipos" },
+                  { id: "bug", label: "🐞 Fallas" },
+                  { id: "question", label: "❓ Ayuda" },
+                  { id: "improvement", label: "✨ Sugerencias" },
+                  { id: "feature_request", label: "💡 Nuevas funciones" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTicketTypeFilter(t.id)}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    ticketTypeFilter === t.id
+                      ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                      : "border-slate-800 bg-slate-900/70 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {visibleTickets.length === 0 ? (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
+              ✅ No hay tickets en este filtro.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {visibleTickets.map((t) => {
+                const statusMeta = TICKET_STATUS_META[t.status] ?? TICKET_STATUS_META.open;
+                const createdLabel = new Date(t.created_at).toLocaleString("es-CO", {
+                  dateStyle: "short",
+                  timeStyle: "short",
+                });
+                const isBusy = updatingTicketId === t.id;
+                return (
+                  <div
+                    key={t.id}
+                    className={`rounded-2xl border p-4 text-xs ${
+                      t.severity === "critical" || t.severity === "high"
+                        ? "border-red-500/35 bg-red-950/15"
+                        : "border-slate-800 bg-slate-900/70"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-slate-950 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300 border border-slate-800">
+                            {TICKET_TYPE_LABELS[t.type] || t.type}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${statusMeta.badgeClass}`}
+                          >
+                            {statusMeta.label}
+                          </span>
+                          <span className="rounded-full bg-slate-950/80 px-2 py-0.5 text-[10px] uppercase font-bold text-slate-300">
+                            Urgencia: {t.severity}
+                          </span>
+                        </div>
+                        <h3 className="text-sm font-extrabold text-white">{t.title}</h3>
+                      </div>
+
+                      <div className="text-right text-[11px] text-slate-400">
+                        <p className="font-semibold text-slate-200">
+                          {t.user_name || "Usuario"} {t.role ? `(${t.role})` : ""}
+                        </p>
+                        <p>{t.user_email}</p>
+                        <p className="text-[10px] text-slate-500">{createdLabel}</p>
+                      </div>
+                    </div>
+
+                    <p className="mt-2.5 whitespace-pre-wrap rounded-xl bg-slate-950/80 p-3 text-slate-200 leading-relaxed">
+                      {t.description}
+                    </p>
+
+                    {(t.page_url || t.attachment_url) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px]">
+                        {t.page_url && (
+                          <span className="text-slate-400">
+                            📍 Ruta: <code className="text-cyan-300">{t.page_url}</code>
+                          </span>
+                        )}
+                        {t.attachment_url && (
+                          <a
+                            href={t.attachment_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-bold text-cyan-300 underline hover:text-cyan-200"
+                          >
+                            📎 Ver captura adjunta
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {t.status !== "in_review" && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void updateTicketStatus(t.id, "in_review")}
+                          className="rounded-lg border border-amber-500/40 bg-amber-950/40 px-3 py-1.5 font-bold text-amber-200 hover:bg-amber-900/50 disabled:opacity-50"
+                        >
+                          👀 En revisión
+                        </button>
+                      )}
+                      {t.status !== "resolved" && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void updateTicketStatus(t.id, "resolved")}
+                          className="rounded-lg bg-emerald-600/90 px-3 py-1.5 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                        >
+                          ✅ Resolver
+                        </button>
+                      )}
+                      {t.status !== "closed" && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void updateTicketStatus(t.id, "closed")}
+                          className="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          Cerrar
+                        </button>
+                      )}
+                      {(t.status === "resolved" || t.status === "closed") && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void updateTicketStatus(t.id, "open")}
+                          className="rounded-lg border border-red-500/40 px-3 py-1.5 text-red-300 hover:bg-red-950/40 disabled:opacity-50"
+                        >
+                          Reabrir
+                        </button>
+                      )}
+                      {t.user_id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedUserId(t.user_id);
+                            setTab("users");
+                          }}
+                          className="rounded-lg border border-cyan-500/40 bg-cyan-950/40 px-3 py-1.5 font-bold text-cyan-200 hover:bg-cyan-900/50"
+                        >
+                          🔍 Ver Chat IA del Usuario
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Users + Read-Only Chat Inspector */}
       {tab === "users" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="space-y-2 max-h-[65vh] overflow-y-auto pr-1">
