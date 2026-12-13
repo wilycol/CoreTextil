@@ -393,7 +393,7 @@ export default async function DashboardPage() {
       const workshopName = workshopCost?.commercial_name || (boss?.full_name ? `Taller de ${boss.full_name}` : "Desconocido");
       linkInfo = `🏭 Trabajando para el taller satélite: ${workshopName}`;
     } else {
-      linkInfo = "💼 Operario Libre (Buscando taller)";
+      linkInfo = "💼 Operario Independiente";
     }
   } else if (profile.role === "superadmin") {
     cards = SUPERADMIN_CARDS;
