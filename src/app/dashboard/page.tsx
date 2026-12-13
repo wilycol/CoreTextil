@@ -38,6 +38,11 @@ const BRAND_CARDS: Card[] = [
     text: "Emite órdenes con matriz de tendido, atados unívocos y códigos QR para imprimir.",
   },
   {
+    href: "/dashboard/corte",
+    title: "✂️ Mesa de Corte (Gate 0)",
+    text: "Confirma cortes, imprime tarjetones Multi-QR por componente (Camisa/Pantalón) y libera atados a planta.",
+  },
+  {
     href: "/dashboard/tickets",
     title: "Mesa de reposición",
     text: "Atiende tickets de faltantes de tus satélites y despacha reposiciones.",
@@ -79,6 +84,11 @@ const FACTORY_CARDS: Card[] = [
     href: "/dashboard/ordenes",
     title: "✂️ Órdenes de corte y Atados",
     text: "Emite matrices de tendido, asigna a tu planta interna y genera etiquetas QR para cada bulto.",
+  },
+  {
+    href: "/dashboard/corte",
+    title: "✂️ Estación Mesa de Corte (Gate 0)",
+    text: "Confirma cortes físicos, registra mermas y desbloquea los atados QR para tu cuadrilla de costura.",
   },
   {
     href: "/dashboard/operario",
@@ -228,6 +238,34 @@ const OPERATOR_CARDS: Card[] = [
   },
 ];
 
+const CUTTER_CARDS: Card[] = [
+  {
+    href: "/dashboard/corte",
+    title: "✂️ Estación Mesa de Corte (Gate 0)",
+    text: "Cola de órdenes por cortar, matriz talla × color × componente, tarjetones Multi-QR y confirmación de corte.",
+  },
+  {
+    href: "/dashboard/prendas",
+    title: "📋 Fichas Técnicas & Nomenclatura",
+    text: "Consulta el ADN de prenda, despiece de piezas y especificaciones exactas antes de tender la tela.",
+  },
+  {
+    href: "/dashboard/tickets",
+    title: "🧷 Mesa de Reposición (Faltantes)",
+    text: "Atiende solicitudes de piezas faltantes o tela dañada reportadas desde costura.",
+  },
+  {
+    href: "/dashboard/soporte",
+    title: "💬 Ayuda & Soporte",
+    text: "Reporta fallas, sugiere nuevas funciones y recibe asistencia técnica directa.",
+  },
+  {
+    href: "/dashboard/perfil",
+    title: "⚙️ Ajustes de Cuenta",
+    text: "Gestiona tu perfil de Mesa de Corte.",
+  },
+];
+
 const SUPERADMIN_CARDS: Card[] = [
   {
     href: "/dashboard/asistente",
@@ -275,6 +313,11 @@ const SUPERADMIN_CARDS: Card[] = [
     text: "Supervisa las órdenes emitidas, atados con códigos QR y matriz de tendido.",
   },
   {
+    href: "/dashboard/corte",
+    title: "✂️ Estación Mesa de Corte (Gate 0)",
+    text: "Supervisa cortes pendientes, tarjetones Multi-QR por componente y liberación hacia planta.",
+  },
+  {
     href: "/dashboard/satelite",
     title: "🏭 Simulador CFI y Costos Satélites",
     text: "Calculadora de costos fijos por hora máquina y simulación de punto de equilibrio.",
@@ -300,7 +343,18 @@ export default async function DashboardPage() {
   let avatarUrl: string | null = (profile as any)?.avatar_url || null;
   let bannerConfig: { isConfigured: boolean; missingMessage: string; actionUrl: string; actionText: string } | null = null;
 
-  if (profile.role === "brand_admin" || profile.role === "designer" || profile.role === "cutter") {
+  if (profile.role === "cutter") {
+    cards = CUTTER_CARDS;
+    const { data: tenant } = await supabase
+      .from("tenants")
+      .select("name, logo_url")
+      .eq("id", profile.tenant_id)
+      .maybeSingle();
+    linkInfo = tenant?.name
+      ? `✂️ Estación Mesa de Corte · ${tenant.name}`
+      : "✂️ Estación Mesa de Corte";
+    if (tenant?.logo_url) avatarUrl = tenant.logo_url;
+  } else if (profile.role === "brand_admin" || profile.role === "designer") {
     cards = BRAND_CARDS;
     const { data: tenant } = await supabase
       .from("tenants")

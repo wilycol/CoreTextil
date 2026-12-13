@@ -13,6 +13,7 @@ export async function createOrder(input: {
   satelliteEmail: string | null;
   unitPriceAgreed: number;
   matrix: MatrixRow[];
+  components?: string[];
 }): Promise<Result> {
   const profile = await requireProfile();
   if (!profile) return { ok: false, error: "Sesión expirada." };
@@ -23,6 +24,7 @@ export async function createOrder(input: {
       satelliteEmail: input.satelliteEmail,
       unitPriceAgreed: input.unitPriceAgreed,
       matrix: input.matrix,
+      components: input.components,
     },
     profile.id,
     profile.tenant_id

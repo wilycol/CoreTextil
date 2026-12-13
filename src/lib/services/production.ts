@@ -2,6 +2,7 @@
 // (server action operario + endpoint API /api/v1/production/log-units).
 
 import { createClient } from "@/lib/supabase/server";
+import { validateWorkflowDag } from "@/lib/workflowDag";
 
 export type LogUnitsResult =
   | {
@@ -63,7 +64,7 @@ export async function logUnitsCore(
 
   const { data: op } = await supabase
     .from("garment_operations")
-    .select("garment_id, operation_name, base_rate_cop")
+    .select("garment_id, operation_name, base_rate_cop, prerequisite_operation_id")
     .eq("id", input.operationId)
     .single();
 
@@ -72,6 +73,74 @@ export async function logUnitsCore(
   // La operación debe pertenecer a la prenda del atado
   if ((op as any).garment_id !== (bundle as any).production_orders?.garment_id) {
     return { ok: false, error: "Esa operación no pertenece a la prenda del atado." };
+  }
+
+  // Bloque 1: Validación de Candado Secuencial DAG + Gate 0 (si el taller activó Modo Estricto)
+  const { data: satProfile } = await supabase
+    .from("satellite_cost_profiles")
+    .select("strict_workflow_enabled")
+    .eq("satellite_user_id", satelliteId)
+    .maybeSingle();
+
+  const strictEnabled = Boolean((satProfile as any)?.strict_workflow_enabled);
+  if (strictEnabled) {
+    // Verificar Gate 0 (cut_confirmed_at en atado u orden)
+    const [{ data: bundleGate }, { data: orderGate }] = await Promise.all([
+      supabase
+        .from("order_bundles")
+        .select("cut_confirmed_at")
+        .eq("id", (bundle as any).id)
+        .maybeSingle(),
+      supabase
+        .from("production_orders")
+        .select("cut_confirmed_at")
+        .eq("id", (bundle as any).order_id)
+        .maybeSingle(),
+    ]);
+    const cutConfirmed = Boolean(
+      (bundleGate as any)?.cut_confirmed_at || (orderGate as any)?.cut_confirmed_at
+    );
+
+    // Sumar acumulado actual de esta operación (y de su prerrequisito DAG si existe)
+    const prereqId = (op as any).prerequisite_operation_id as string | null | undefined;
+    const { data: bundleLogs } = await supabase
+      .from("daily_production_logs")
+      .select("operation_id, units_completed")
+      .eq("bundle_id", (bundle as any).id);
+
+    let currentOpCompleted = 0;
+    let prereqCompleted = 0;
+    for (const row of (bundleLogs ?? []) as Array<{ operation_id: string; units_completed: number }>) {
+      if (row.operation_id === input.operationId) currentOpCompleted += Number(row.units_completed) || 0;
+      if (prereqId && row.operation_id === prereqId) prereqCompleted += Number(row.units_completed) || 0;
+    }
+
+    let prerequisite: { operationId: string; operationName: string; completedUnits: number } | null = null;
+    if (prereqId) {
+      const { data: prereqOp } = await supabase
+        .from("garment_operations")
+        .select("operation_name")
+        .eq("id", prereqId)
+        .maybeSingle();
+      prerequisite = {
+        operationId: prereqId,
+        operationName: (prereqOp as any)?.operation_name || "Operación previa",
+        completedUnits: prereqCompleted,
+      };
+    }
+
+    const dagCheck = validateWorkflowDag({
+      strictEnabled: true,
+      cutConfirmed,
+      bundleCode: (bundle as any).bundle_code,
+      operationName: (op as any).operation_name,
+      requestedUnits: safeUnits,
+      currentOpCompleted,
+      prerequisite,
+    });
+    if (!dagCheck.ok) {
+      return { ok: false, error: dagCheck.error };
+    }
   }
 
   // Orden para tenant_id del log

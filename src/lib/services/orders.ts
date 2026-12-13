@@ -9,6 +9,8 @@ export type CreateOrderInput = {
   satelliteEmail: string | null;
   unitPriceAgreed: number;
   matrix: MatrixRow[];
+  /** Componentes de conjunto para emitir 1 tarjetón QR por bolsa (ej. ["Camisa", "Pantalón"]). Por defecto ["Completo"]. */
+  components?: string[];
 };
 
 export type CreateOrderResult =
@@ -97,24 +99,59 @@ export async function createOrderCore(
     };
   }
 
-  // Atados con código unívoco: REF-TALLA-COLOR-NN
-  const counters = new Map<string, number>();
-  const bundles = cleanMatrix.map((r) => {
-    const key = `${r.size.trim().toUpperCase()}-${r.color.trim().toUpperCase()}`;
-    const n = (counters.get(key) ?? 0) + 1;
-    counters.set(key, n);
-    return {
-      order_id: order.id,
-      bundle_code: `${(garment as any).reference_code}-${key}-${String(n).padStart(2, "0")}`,
-      size: r.size.trim().toUpperCase().slice(0, 10),
-      color: r.color.trim().toUpperCase().slice(0, 50),
-      units_count: Math.floor(Number(r.units)),
-    };
-  });
+  // Multi-QR por componente de conjunto (ej. Camisa + Pantalón → 2 tarjetones QR por talla/color)
+  const rawComponents = Array.isArray(input.components)
+    ? input.components.map((c) => c.trim()).filter(Boolean)
+    : [];
+  const cleanComponents = rawComponents.length > 0 ? Array.from(new Set(rawComponents)) : ["Completo"];
+  const isMultiComponent = cleanComponents.length > 1;
 
-  const { error: bundlesError } = await supabase
-    .from("order_bundles")
-    .insert(bundles);
+  // Atados con código unívoco: REF-TALLA-COLOR[-COMPONENTE]-NN
+  const counters = new Map<string, number>();
+  const bundles: Array<{
+    order_id: string;
+    bundle_code: string;
+    size: string;
+    color: string;
+    units_count: number;
+    component_label: string;
+  }> = [];
+
+  for (const r of cleanMatrix) {
+    const sizeClean = r.size.trim().toUpperCase().slice(0, 10);
+    const colorClean = r.color.trim().toUpperCase().slice(0, 50);
+    const unitsClean = Math.floor(Number(r.units));
+
+    for (const comp of cleanComponents) {
+      const compCode = comp
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^A-Za-z0-9]+/g, "")
+        .toUpperCase()
+        .slice(0, 10);
+      const key = isMultiComponent
+        ? `${sizeClean}-${colorClean}-${compCode}`
+        : `${sizeClean}-${colorClean}`;
+      const n = (counters.get(key) ?? 0) + 1;
+      counters.set(key, n);
+      bundles.push({
+        order_id: order.id,
+        bundle_code: `${(garment as any).reference_code}-${key}-${String(n).padStart(2, "0")}`,
+        size: sizeClean,
+        color: colorClean,
+        units_count: unitsClean,
+        component_label: comp.slice(0, 60),
+      });
+    }
+  }
+
+  let { error: bundlesError } = await supabase.from("order_bundles").insert(bundles);
+  if (bundlesError && bundlesError.message.includes("component_label")) {
+    // Fallback retrocompatible si aún no se ejecutó migración 0043
+    const legacyBundles = bundles.map(({ component_label: _ignored, ...rest }) => rest);
+    const retry = await supabase.from("order_bundles").insert(legacyBundles);
+    bundlesError = retry.error;
+  }
 
   if (bundlesError) {
     return { ok: false, error: bundlesError.message };

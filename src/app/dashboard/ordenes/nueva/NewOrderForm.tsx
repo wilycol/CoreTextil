@@ -25,6 +25,7 @@ export default function NewOrderForm({
       : ""
   );
   const [unitPrice, setUnitPrice] = useState("4000");
+  const [componentMode, setComponentMode] = useState<string>("single");
   const [rows, setRows] = useState<MatrixRow[]>([
     { size: "S", color: "NEGRO", units: 0 },
     { size: "M", color: "NEGRO", units: 0 },
@@ -42,6 +43,14 @@ export default function NewOrderForm({
     setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   }
 
+  const selectedComponents = useMemo(() => {
+    if (componentMode === "camisa_pantalon") return ["Camisa", "Pantalón"];
+    if (componentMode === "blusa_pantalon") return ["Blusa", "Pantalón"];
+    if (componentMode === "chaleco_pantalon") return ["Chaleco", "Pantalón"];
+    if (componentMode === "chaqueta_pantalon") return ["Chaqueta", "Pantalón"];
+    return ["Completo"];
+  }, [componentMode]);
+
   function submit() {
     setError(null);
     if (!garmentId) return setError("Selecciona una prenda (o crea una primero).");
@@ -51,6 +60,7 @@ export default function NewOrderForm({
         garmentId,
         satelliteEmail: satelliteEmail.trim() || null,
         unitPriceAgreed: Number(unitPrice) || 0,
+        components: selectedComponents,
         matrix: rows
           .map((r) => ({
             size: r.size.trim().toUpperCase(),
@@ -111,6 +121,23 @@ export default function NewOrderForm({
                 {s.full_name} ({s.email})
               </option>
             ))}
+          </select>
+        </label>
+
+        <label className="text-sm sm:col-span-2">
+          <span className="mb-1 block text-slate-400">
+            🏷️ Tarjetones Multi-QR por Bolsa / Componente (Mesa de Corte → Equipos de Costura)
+          </span>
+          <select
+            value={componentMode}
+            onChange={(e) => setComponentMode(e.target.value)}
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100 outline-none focus:border-cyan-500"
+          >
+            <option value="single">Prenda única — 1 tarjetón QR por talla/color</option>
+            <option value="camisa_pantalon">Conjunto Camisa + Pantalón — 2 tarjetones QR independientes por talla/color</option>
+            <option value="blusa_pantalon">Conjunto Blusa + Pantalón — 2 tarjetones QR independientes por talla/color</option>
+            <option value="chaleco_pantalon">Conjunto Chaleco + Pantalón — 2 tarjetones QR independientes por talla/color</option>
+            <option value="chaqueta_pantalon">Conjunto Chaqueta + Pantalón — 2 tarjetones QR independientes por talla/color</option>
           </select>
         </label>
         <label className="text-sm">

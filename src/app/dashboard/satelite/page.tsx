@@ -2,6 +2,7 @@ import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import TallerClient from "./TallerClient";
+import StrictWorkflowToggle from "./StrictWorkflowToggle";
 import Link from "next/link";
 import VideoGuideButton from "@/components/VideoGuideButton";
 
@@ -11,7 +12,11 @@ export default async function MiTallerPage() {
   const { profile, userId } = await getSession();
   const supabase = await createClient();
 
-  if (profile.role !== "satellite_owner" && profile.role !== "superadmin") {
+  if (
+    profile.role !== "satellite_owner" &&
+    profile.role !== "factory_admin" &&
+    profile.role !== "superadmin"
+  ) {
     redirect("/dashboard");
   }
 
@@ -43,6 +48,10 @@ export default async function MiTallerPage() {
             Simulador de Rentabilidad
           </Link>
         </div>
+      </div>
+
+      <div className="mb-6">
+        <StrictWorkflowToggle />
       </div>
 
       <TallerClient initialData={costProfile} />
