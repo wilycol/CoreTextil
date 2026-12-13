@@ -97,7 +97,10 @@ export default function LogClient({
 
   // Si se llega desde un escaneo QR (?bundle=CODE), abre directamente Marcación.
   // Por defecto abre el nuevo Cuaderno de Campo IA (Chat + Voz + Foto).
-  const isOwner = data.role === "satellite_owner";
+  const isOwner =
+    data.role === "satellite_owner" ||
+    data.role === "factory_admin" ||
+    data.role === "superadmin";
   const [tab, setTab] = useState<"chat" | "manual" | "marcacion" | "solicitudes">(
     preselect ? "marcacion" : "chat"
   );
@@ -513,7 +516,10 @@ function AffiliatedLogbook({ data }: { data: MarkingData }) {
   const [aiPendingReqs, setAiPendingReqs] = useState<AiRectificationRow[]>([]);
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
 
-  const isOwner = data.role === "satellite_owner" || data.role === "factory_admin";
+  const isOwner =
+    data.role === "satellite_owner" ||
+    data.role === "factory_admin" ||
+    data.role === "superadmin";
 
   useEffect(() => {
     if (!isOwner) return;
