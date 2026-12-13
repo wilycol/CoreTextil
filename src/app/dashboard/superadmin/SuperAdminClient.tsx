@@ -43,8 +43,59 @@ interface SupportTicketItem {
   page_url: string | null;
   attachment_url: string | null;
   status: "open" | "in_review" | "resolved" | "closed";
+  admin_reply?: string | null;
+  replied_at?: string | null;
   created_at: string;
 }
+
+const QUICK_REPLY_TEMPLATES: Record<
+  SupportTicketItem["type"],
+  Array<{ label: string; status: SupportTicketItem["status"]; text: string }>
+> = {
+  bug: [
+    {
+      label: "👀 Revisando",
+      status: "in_review",
+      text: "Gracias por reportarlo. Ya estamos revisando esta falla técnica y te avisamos en cuanto quede corregida.",
+    },
+    {
+      label: "✅ Corregido",
+      status: "resolved",
+      text: "¡Listo! Ya corregimos esta falla en CoreTextil. Por favor recarga la aplicación y verifica que todo funcione bien.",
+    },
+  ],
+  question: [
+    {
+      label: "✅ Respondido",
+      status: "resolved",
+      text: "Gracias por escribirnos. Si necesitas acompañamiento en vivo, puedes tocar el botón de WhatsApp en Soporte y te ayudamos de inmediato.",
+    },
+  ],
+  improvement: [
+    {
+      label: "🗺️ En hoja de ruta",
+      status: "in_review",
+      text: "¡Excelente sugerencia! Ya la anotamos en nuestra hoja de ruta para incluirla en próximas mejoras de CoreTextil.",
+    },
+    {
+      label: "🚀 Publicado",
+      status: "resolved",
+      text: "¡Buenas noticias! Esta mejora ya fue implementada en CoreTextil. Recarga la app para probarla.",
+    },
+  ],
+  feature_request: [
+    {
+      label: "🗺️ En evaluación",
+      status: "in_review",
+      text: "Gracias por proponer esta nueva función. Nuestro equipo la está evaluando para próximas versiones de CoreTextil.",
+    },
+    {
+      label: "🚀 Disponible",
+      status: "resolved",
+      text: "¡Ya está disponible esta nueva función en CoreTextil! Recarga la app y cuéntanos cómo te va.",
+    },
+  ],
+};
 
 const TICKET_TYPE_LABELS: Record<SupportTicketItem["type"], string> = {
   bug: "🐞 Falla Técnica",
@@ -94,6 +145,7 @@ export default function SuperAdminClient() {
   const [ticketStatusFilter, setTicketStatusFilter] = useState<"active" | "all" | "closed">("active");
   const [ticketTypeFilter, setTicketTypeFilter] = useState<"all" | SupportTicketItem["type"]>("all");
   const [updatingTicketId, setUpdatingTicketId] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
   const fetchOverview = useCallback(async (showSpinner = true) => {
@@ -195,9 +247,11 @@ export default function SuperAdminClient() {
 
   async function updateTicketStatus(
     ticketId: string,
-    status: SupportTicketItem["status"]
+    status: SupportTicketItem["status"],
+    explicitReply?: string
   ) {
     setUpdatingTicketId(ticketId);
+    const adminReply = (explicitReply ?? replyDrafts[ticketId] ?? "").trim();
     try {
       const res = await fetch("/api/v1/superadmin/overview", {
         method: "POST",
@@ -206,6 +260,7 @@ export default function SuperAdminClient() {
           action: "update_ticket_status",
           ticketId,
           status,
+          adminReply: adminReply || undefined,
         }),
       });
       const json = await res.json();
@@ -213,7 +268,14 @@ export default function SuperAdminClient() {
         setData((prev) => {
           if (!prev) return prev;
           const nextTickets = prev.supportTickets.map((t) =>
-            t.id === ticketId ? { ...t, status } : t
+            t.id === ticketId
+              ? {
+                  ...t,
+                  status,
+                  admin_reply: json.data.adminReply ?? t.admin_reply,
+                  replied_at: json.data.repliedAt ?? t.replied_at,
+                }
+              : t
           );
           return {
             ...prev,
@@ -226,6 +288,20 @@ export default function SuperAdminClient() {
             },
           };
         });
+        if (adminReply) {
+          setReplyDrafts((prev) => ({ ...prev, [ticketId]: "" }));
+        }
+        if (json.data.replyColumnsMissing) {
+          setBanner(
+            "⚠️ Estado actualizado y notificación enviada, pero falta ejecutar la migración 0040_support_tickets_replies.sql en Supabase para guardar el texto de respuesta."
+          );
+        } else {
+          setBanner(
+            json.data.notified
+              ? "✅ Ticket actualizado y usuario notificado en su campana 🔔."
+              : "✅ Ticket actualizado."
+          );
+        }
       } else {
         setBanner(json?.error || "No se pudo actualizar el estado del ticket.");
       }
@@ -614,6 +690,53 @@ export default function SuperAdminClient() {
                       </div>
                     )}
 
+                    {t.admin_reply && (
+                      <div className="mt-2.5 rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-3">
+                        <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                          💬 Respuesta enviada al usuario
+                          {t.replied_at
+                            ? ` · ${new Date(t.replied_at).toLocaleString("es-CO", {
+                                dateStyle: "short",
+                                timeStyle: "short",
+                              })}`
+                            : ""}
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap text-slate-100">{t.admin_reply}</p>
+                      </div>
+                    )}
+
+                    {/* Caja de respuesta oficial + plantillas rápidas */}
+                    <div className="mt-3 space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-300">
+                          ✍️ Respuesta oficial (notifica al usuario en su campana 🔔)
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(QUICK_REPLY_TEMPLATES[t.type] ?? []).map((tpl) => (
+                            <button
+                              key={tpl.label}
+                              type="button"
+                              onClick={() =>
+                                setReplyDrafts((prev) => ({ ...prev, [t.id]: tpl.text }))
+                              }
+                              className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[10px] font-semibold text-cyan-300 hover:border-cyan-400"
+                            >
+                              {tpl.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={replyDrafts[t.id] ?? ""}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
+                        }
+                        placeholder="Escribe tu respuesta para el usuario (opcional al cambiar estado)..."
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                      />
+                    </div>
+
                     <div className="mt-3 flex flex-wrap gap-2">
                       {t.status !== "in_review" && (
                         <button
@@ -632,7 +755,17 @@ export default function SuperAdminClient() {
                           onClick={() => void updateTicketStatus(t.id, "resolved")}
                           className="rounded-lg bg-emerald-600/90 px-3 py-1.5 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
                         >
-                          ✅ Resolver
+                          ✅ Resolver y notificar
+                        </button>
+                      )}
+                      {(replyDrafts[t.id] ?? "").trim().length > 0 && t.status === "resolved" && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void updateTicketStatus(t.id, "resolved")}
+                          className="rounded-lg bg-cyan-600 px-3 py-1.5 font-bold text-white hover:bg-cyan-500 disabled:opacity-50"
+                        >
+                          📩 Actualizar respuesta
                         </button>
                       )}
                       {t.status !== "closed" && (
@@ -654,6 +787,14 @@ export default function SuperAdminClient() {
                         >
                           Reabrir
                         </button>
+                      )}
+                      {t.user_email && (
+                        <a
+                          href={`mailto:${t.user_email}?subject=${encodeURIComponent(`CoreTextil Soporte: ${t.title}`)}`}
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-300 hover:border-cyan-400 hover:text-white"
+                        >
+                          ✉️ Correo
+                        </a>
                       )}
                       {t.user_id && (
                         <button

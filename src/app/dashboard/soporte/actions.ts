@@ -230,11 +230,36 @@ export async function updateTicketStatus(ticketId: string, status: string) {
     return { ok: false, error: "Solo superadmin puede actualizar tickets" };
   }
 
+  const { data: ticketRow } = await supabase
+    .from("support_tickets")
+    .select("user_id, title")
+    .eq("id", ticketId)
+    .maybeSingle();
+
   const { error } = await supabase
     .from("support_tickets")
     .update({ status })
     .eq("id", ticketId);
 
   if (error) return { ok: false, error: error.message };
+
+  if (ticketRow?.user_id) {
+    const statusLabelMap: Record<string, string> = {
+      open: "reabierto",
+      in_review: "en revisión",
+      resolved: "resuelto ✅",
+      closed: "cerrado",
+    };
+    const statusText = statusLabelMap[status] || status;
+    await supabase.from("notifications").insert({
+      user_id: ticketRow.user_id,
+      title: `🎫 Tu ticket "${String(ticketRow.title || "Soporte").slice(0, 60)}" está ${statusText}`,
+      body: `El equipo de soporte actualizó tu solicitud a: ${statusText}. Toca aquí para ver el detalle.`,
+      type: "ticket_update",
+      is_read: false,
+      action_url: "/dashboard/soporte",
+    });
+  }
+
   return { ok: true };
 }

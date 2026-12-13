@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { DEFAULT_TIME_ZONE, resolveDeviceTimeZone } from "@/lib/fieldChatTypes";
 import { createSupportTicket, updateTicketStatus } from "./actions";
@@ -16,6 +17,8 @@ type Ticket = {
   page_url?: string;
   attachment_url?: string;
   status: "open" | "in_review" | "resolved" | "closed";
+  admin_reply?: string | null;
+  replied_at?: string | null;
   created_at: string;
 };
 
@@ -40,6 +43,7 @@ export default function SoporteClient({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [userTimeZone, setUserTimeZone] = useState<string>(DEFAULT_TIME_ZONE);
+  const [showAdminCreateForm, setShowAdminCreateForm] = useState(false);
 
   useEffect(() => {
     setUserTimeZone(resolveDeviceTimeZone());
@@ -49,13 +53,29 @@ export default function SoporteClient({
 
   function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setImagePreview(reader.result as string);
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const rawDataUrl = reader.result as string;
+      const img = new Image();
+      img.onload = () => {
+        const maxWidth = 1280;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setImagePreview(canvas.toDataURL("image/jpeg", 0.72));
+        } else {
+          setImagePreview(rawDataUrl);
+        }
       };
-      reader.readAsDataURL(file);
-    }
+      img.onerror = () => setImagePreview(rawDataUrl);
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -128,45 +148,78 @@ export default function SoporteClient({
 
   return (
     <div className="space-y-8">
-      {/* Botones de acción rápida */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/30 p-5 backdrop-blur flex items-center justify-between">
+      {/* Banner exclusivo SuperAdmin: redirige al Centro de Control y oculta el formulario por defecto */}
+      {isSuperAdmin ? (
+        <div className="rounded-2xl border border-cyan-500/40 bg-gradient-to-r from-slate-900 via-slate-900 to-cyan-950/40 p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h3 className="font-bold text-emerald-300">💬 Soporte Directo por WhatsApp</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-cyan-400">
+              👑 Modo SuperAdmin
+            </p>
+            <h2 className="text-base font-extrabold text-white mt-0.5">
+              Gestiona y responde todos los tickets desde tu Centro de Control
+            </h2>
             <p className="text-xs text-slate-400 mt-1">
-              Habla directamente con un asesor de soporte en tiempo real.
+              Desde allá puedes responder con plantillas 1-clic, notificar automáticamente al usuario en su campana 🔔 e inspeccionar su chat IA.
             </p>
           </div>
-          <a
-            href={whatsappUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-500 shadow-lg shadow-emerald-950/50 whitespace-nowrap"
-          >
-            📲 Abrir Chat
-          </a>
-        </div>
-
-        <div className="rounded-2xl border border-cyan-500/30 bg-cyan-950/30 p-5 backdrop-blur flex items-center justify-between">
-          <div>
-            <h3 className="font-bold text-cyan-300">💡 Sugerir Nueva Función</h3>
-            <p className="text-xs text-slate-400 mt-1">
-              ¿Quieres una herramienta específica para tu taller o marca?
-            </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/dashboard/superadmin"
+              className="rounded-xl bg-cyan-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-cyan-950/50 hover:bg-cyan-500 transition"
+            >
+              👑 Abrir Centro SuperAdmin
+            </Link>
+            <button
+              type="button"
+              onClick={() => setShowAdminCreateForm((v) => !v)}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs font-semibold text-slate-300 hover:border-slate-500"
+            >
+              {showAdminCreateForm ? "Ocultar formulario" : "+ Nota / Ticket de prueba"}
+            </button>
           </div>
-          <button
-            onClick={() => {
-              setType("feature_request");
-              window.scrollTo({ top: 300, behavior: "smooth" });
-            }}
-            className="rounded-xl bg-cyan-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-cyan-500 shadow-lg shadow-cyan-950/50 whitespace-nowrap"
-          >
-            ✏️ Proponer
-          </button>
         </div>
-      </div>
+      ) : (
+        /* Botones de acción rápida (solo usuarios estándar) */
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/30 p-5 backdrop-blur flex items-center justify-between">
+            <div>
+              <h3 className="font-bold text-emerald-300">💬 Soporte Directo por WhatsApp</h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Habla directamente con un asesor de soporte en tiempo real.
+              </p>
+            </div>
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-500 shadow-lg shadow-emerald-950/50 whitespace-nowrap"
+            >
+              📲 Abrir Chat
+            </a>
+          </div>
 
-      {/* Formulario de Reporte / Ticket */}
+          <div className="rounded-2xl border border-cyan-500/30 bg-cyan-950/30 p-5 backdrop-blur flex items-center justify-between">
+            <div>
+              <h3 className="font-bold text-cyan-300">💡 Sugerir Nueva Función</h3>
+              <p className="text-xs text-slate-400 mt-1">
+                ¿Quieres una herramienta específica para tu taller o marca?
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                setType("feature_request");
+                window.scrollTo({ top: 300, behavior: "smooth" });
+              }}
+              className="rounded-xl bg-cyan-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-cyan-500 shadow-lg shadow-cyan-950/50 whitespace-nowrap"
+            >
+              ✏️ Proponer
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Formulario de Reporte / Ticket (oculto por defecto para SuperAdmin) */}
+      {(!isSuperAdmin || showAdminCreateForm) && (
       <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4 shadow-xl">
         <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
           📝 Crear Nuevo Ticket de Soporte o Feedback
@@ -262,6 +315,7 @@ export default function SoporteClient({
           </button>
         </form>
       </div>
+      )}
 
       {/* Historial / Panel de Tickets */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
@@ -329,6 +383,25 @@ export default function SoporteClient({
                 </div>
 
                 <p className="text-slate-300 leading-relaxed">{t.description}</p>
+
+                {t.admin_reply && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 space-y-1">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                      ✅ Respuesta oficial del equipo CoreTextil
+                      {t.replied_at ? (
+                        <span className="font-normal text-emerald-200/70" suppressHydrationWarning>
+                          {" · "}
+                          {new Date(t.replied_at).toLocaleString("es", {
+                            timeZone: userTimeZone,
+                            dateStyle: "short",
+                            timeStyle: "short",
+                          })}
+                        </span>
+                      ) : null}
+                    </p>
+                    <p className="whitespace-pre-wrap text-slate-100 leading-relaxed">{t.admin_reply}</p>
+                  </div>
+                )}
 
                 {t.attachment_url && (
                   <div className="pt-1">

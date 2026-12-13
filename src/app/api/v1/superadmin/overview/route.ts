@@ -34,9 +34,7 @@ async function loadSuperAdminDataset() {
       .limit(500),
     client
       .from("support_tickets")
-      .select(
-        "id, user_id, user_name, user_email, role, type, severity, title, description, page_url, attachment_url, status, created_at"
-      )
+      .select("*")
       .order("created_at", { ascending: false })
       .limit(200),
   ]);
@@ -85,6 +83,8 @@ async function loadSuperAdminDataset() {
       page_url: string | null;
       attachment_url: string | null;
       status: "open" | "in_review" | "resolved" | "closed";
+      admin_reply?: string | null;
+      replied_at?: string | null;
       created_at: string;
     }>,
   };
@@ -331,15 +331,89 @@ export async function POST(request: Request) {
       body.status === "closed"
         ? body.status
         : null;
+    const adminReply =
+      typeof body.adminReply === "string" ? body.adminReply.trim().slice(0, 2000) : "";
     if (!ticketId || !status) return fail("Parámetros de ticket inválidos.");
 
-    const { error } = await client
+    const { data: existingTicket } = await client
       .from("support_tickets")
-      .update({ status })
-      .eq("id", ticketId);
+      .select("id, user_id, title, type")
+      .eq("id", ticketId)
+      .maybeSingle();
 
-    if (error) return fail(error.message, 500);
-    return ok({ ticketId, status });
+    const nowIso = new Date().toISOString();
+    let replySaved = false;
+    let replyColumnsMissing = false;
+
+    if (adminReply) {
+      const { error: fullErr } = await client
+        .from("support_tickets")
+        .update({
+          status,
+          admin_reply: adminReply,
+          replied_at: nowIso,
+          replied_by: profile.id,
+          user_seen_reply: false,
+        })
+        .eq("id", ticketId);
+
+      if (fullErr) {
+        // Fallback seguro si todavía no se ha ejecutado 0040_support_tickets_replies.sql
+        if (fullErr.message.includes("admin_reply") || fullErr.message.includes("replied_at")) {
+          replyColumnsMissing = true;
+          const { error: statusOnlyErr } = await client
+            .from("support_tickets")
+            .update({ status })
+            .eq("id", ticketId);
+          if (statusOnlyErr) return fail(statusOnlyErr.message, 500);
+        } else {
+          return fail(fullErr.message, 500);
+        }
+      } else {
+        replySaved = true;
+      }
+    } else {
+      const { error } = await client
+        .from("support_tickets")
+        .update({ status })
+        .eq("id", ticketId);
+      if (error) return fail(error.message, 500);
+    }
+
+    // Notificar al usuario dentro de la app (campana 🔔)
+    let notified = false;
+    if (existingTicket?.user_id) {
+      const statusLabelMap: Record<string, string> = {
+        open: "reabierto",
+        in_review: "en revisión",
+        resolved: "resuelto ✅",
+        closed: "cerrado",
+      };
+      const statusText = statusLabelMap[status] || status;
+      const notifTitle = `🎫 Tu ticket "${String(existingTicket.title || "Soporte").slice(0, 60)}" está ${statusText}`;
+      const notifBody = adminReply
+        ? `Respuesta del equipo CoreTextil: ${adminReply.slice(0, 280)}`
+        : `El equipo de soporte actualizó el estado de tu solicitud a: ${statusText}.`;
+
+      const { error: notifErr } = await client.from("notifications").insert({
+        user_id: existingTicket.user_id,
+        title: notifTitle,
+        body: notifBody,
+        type: "ticket_update",
+        is_read: false,
+        action_url: "/dashboard/soporte",
+      });
+      if (!notifErr) notified = true;
+    }
+
+    return ok({
+      ticketId,
+      status,
+      adminReply: replySaved ? adminReply : undefined,
+      repliedAt: replySaved ? nowIso : undefined,
+      notified,
+      replyColumnsMissing,
+    });
   }
 
   return fail("Acción no reconocida.");

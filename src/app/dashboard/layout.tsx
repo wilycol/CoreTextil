@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getSession } from "@/lib/session";
 import SignOutButton from "./SignOutButton";
 import GlobalBackButton from "./GlobalBackButton";
+import NotificationBell from "./NotificationBell";
 import Logo from "@/components/Logo";
 
 const ROLE_LABEL: Record<string, string> = {
@@ -44,6 +45,7 @@ export default async function DashboardLayout({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-4">
+            <NotificationBell />
             <span className="hidden text-slate-400 sm:inline">
               {profile.full_name}
             </span>
