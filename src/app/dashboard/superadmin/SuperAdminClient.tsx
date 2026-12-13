@@ -293,7 +293,7 @@ export default function SuperAdminClient() {
         }
         if (json.data.replyColumnsMissing) {
           setBanner(
-            "⚠️ Estado actualizado y notificación enviada, pero falta ejecutar la migración 0040_support_tickets_replies.sql en Supabase para guardar el texto de respuesta."
+            "⚠️ Estado actualizado y notificación enviada, pero falta ejecutar la migración 0042_support_tickets_replies.sql en Supabase para guardar el texto de respuesta."
           );
         } else {
           setBanner(
@@ -380,7 +380,7 @@ export default function SuperAdminClient() {
 
       {data && !data.incidentsTableReady && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
-          ⚠️ La auditoría en vivo ya está activa, pero para persistir incidencias resueltas y presencia <code>last_seen_at</code> ejecuta la migración <code>0039_field_notebook_chat_archives.sql</code> en el SQL Editor de Supabase.
+          ⚠️ La auditoría en vivo ya está activa, pero para persistir incidencias resueltas y presencia <code>last_seen_at</code> ejecuta la migración <code>0041_field_notebook_chat_archives.sql</code> en el SQL Editor de Supabase.
         </div>
       )}
 

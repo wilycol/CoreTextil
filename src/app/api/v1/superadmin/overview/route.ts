@@ -288,7 +288,7 @@ export async function POST(request: Request) {
 
   if (action === "update_incident") {
     if (!incidentsTableReady) {
-      return fail("Ejecuta primero la migración 0039_field_notebook_chat_archives.sql en Supabase.", 400);
+      return fail("Ejecuta primero la migración 0041_field_notebook_chat_archives.sql en Supabase.", 400);
     }
     const fingerprint = typeof body.fingerprint === "string" ? body.fingerprint.trim() : "";
     const status =
