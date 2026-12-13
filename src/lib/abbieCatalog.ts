@@ -1,5 +1,5 @@
 // Catálogo real de colecciones ABBIE y tarifas históricas verificadas de
-// MAQUINA FILETEADORA (extraído en modo lectura del historial de WILLY 19N el 2026-12-01).
+// MAQUINA FILETEADORA (extraído en modo lectura del historial de WILLY 19N — actualizado el 2026-12-12).
 // Se inyecta junto con los modelos reales de Supabase (garments + garment_operations)
 // en el contexto del Cuaderno de Campo IA.
 
@@ -47,8 +47,51 @@ export const ABBIE_WORKSHOP_PROCESSES = [
   "REVISION",
 ] as const;
 
-// 103 colecciones activas/abiertas + 20 recientes cerradas de ABBIE (total: 123)
+// 109 colecciones activas/abiertas + 20 recientes cerradas de ABBIE (total: 129)
 export const ABBIE_COLLECTIONS: AbbieCollectionItem[] = [
+  {
+    "abbieId": 312,
+    "name": "FRANCIA CREPE 12 DIC",
+    "launchDate": "2026-12-12",
+    "status": "borrador",
+    "fabricHints": "Crepé"
+  },
+  {
+    "abbieId": 311,
+    "name": "IVANA CREPE 12 DIC",
+    "launchDate": "2026-12-12",
+    "status": "borrador",
+    "fabricHints": "Crepé"
+  },
+  {
+    "abbieId": 310,
+    "name": "NATHALIA ADIDAS BURDA 10 DIC",
+    "launchDate": "2026-12-12",
+    "status": "borrador",
+    "fabricHints": "Burda"
+  },
+  {
+    "abbieId": 309,
+    "name": "PANTALON SOLO 9 DIC",
+    "launchDate": "2026-12-12",
+    "status": "borrador",
+    "garmentPieces": "Pantalón campana básico",
+    "fabricHints": "Burda"
+  },
+  {
+    "abbieId": 308,
+    "name": "ALLEGRA 8 DIC",
+    "launchDate": "2026-12-12",
+    "status": "borrador",
+    "fabricHints": "Burda"
+  },
+  {
+    "abbieId": 307,
+    "name": "NAPOLEON 4 DIC",
+    "launchDate": "2026-12-04",
+    "status": "borrador",
+    "fabricHints": "Bengalina"
+  },
   {
     "abbieId": 306,
     "name": "PAULINA BENGALINGA 1 DIC",
@@ -979,6 +1022,24 @@ export const ABBIE_HISTORICAL_TARIFFS: AbbieHistoricalTariff[] = [
     "fabric": "Crepé",
     "lastSeenDate": "2026-11-21",
     "source": "abbie_history"
+  },
+  {
+    "collectionName": "PAULINA BENGALINA 1 DIC",
+    "operationName": "CHALECO PAULINA",
+    "machine": "Fileteadora",
+    "rateCop": 1600,
+    "fabric": "Bengalina",
+    "lastSeenDate": "2026-12-12",
+    "source": "abbie_history"
+  },
+  {
+    "collectionName": "ALLEGRA 8 DIC",
+    "operationName": "PERILLA",
+    "machine": "Fileteadora",
+    "rateCop": 200,
+    "fabric": "Burda",
+    "lastSeenDate": "2026-12-12",
+    "source": "abbie_history"
   }
 ];
 
@@ -1034,7 +1095,7 @@ export const ABBIE_MODEL_RECIPES: AbbieModelRecipe[] = [
   },
   {
     modelKey: "IVANA",
-    displayName: "IVANA / IVANNA CREPE (24 NOV / 11 NOV)",
+    displayName: "IVANA / IVANNA CREPE (12 DIC / 24 NOV)",
     fabric: "Crepé",
     machine: "Fileteadora",
     verifiedSource: "abbie_history",
@@ -1048,7 +1109,7 @@ export const ABBIE_MODEL_RECIPES: AbbieModelRecipe[] = [
   },
   {
     modelKey: "FRANCIA",
-    displayName: "FRANCIA (17 NOV / #1 y #2)",
+    displayName: "FRANCIA CREPE (12 DIC / 25 NOV / 17 NOV)",
     fabric: "Crepé",
     machine: "Fileteadora",
     verifiedSource: "abbie_history",
@@ -1104,16 +1165,44 @@ export const ABBIE_MODEL_RECIPES: AbbieModelRecipe[] = [
     notes: "Blusa = $1.300/ud (3 ops). Pantalón = $1.700/ud (3 ops). Conjunto = $3.000/ud (6 ops).",
   },
   {
+    modelKey: "PAULINA",
+    displayName: "PAULINA BENGALINA (1 DIC)",
+    fabric: "Bengalina",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_official",
+    operations: [
+      { operationName: "CHALECO PAULINA", part: "chaleco", rateCop: 1600 },
+      { operationName: "FILETE DE PANTALON CON POSTURA DE BOLSILLO", part: "pantalón", rateCop: 1000 },
+      { operationName: "PRETINA COMBINADA CON DOBLE DELANTERO", part: "pantalón", rateCop: 550 },
+    ],
+    notes: "Chaleco Paulina = $1.600/ud (1 op). Pantalón = $1.550/ud (2 ops). Conjunto completo = $3.150/ud (3 ops — verificado 12 dic 2026).",
+  },
+  {
     modelKey: "ALLEGRA",
-    displayName: "ALLEGRA ADIDAS (5 NOV)",
+    displayName: "ALLEGRA ADIDAS (8 DIC / 5 NOV)",
     fabric: "Burda",
     machine: "Fileteadora",
-    verifiedSource: "abbie_history",
+    verifiedSource: "abbie_official",
     operations: [
       { operationName: "FILETE DE CAMISA CON CUELLO", part: "camisa", rateCop: 700 },
       { operationName: "POSTURA DE PUÑOS A MANGAS", part: "camisa", rateCop: 300 },
+      { operationName: "PERILLA", part: "camisa", rateCop: 200 },
+      { operationName: "FILETE DE PANTALON CON POSTURA DE BOLSILLO", part: "pantalón", rateCop: 1000 },
+      { operationName: "POSTURA DE PRETINA", part: "pantalón", rateCop: 300 },
     ],
-    notes: "Camisa observada = $1.000/ud (2 ops). Si el operario agrega operaciones de pantalón/short, guardarlas con SAVE_CUSTOM_RECIPE.",
+    notes: "Camisa = $1.200/ud (3 ops: filete $700 + puños $300 + perilla $200). Pantalón = $1.300/ud (2 ops). Conjunto completo = $2.500/ud (5 ops — verificado 12 dic 2026).",
+  },
+  {
+    modelKey: "PANTALON_SOLO",
+    displayName: "PANTALON SOLO 9 DIC (Pantalón campana básico)",
+    fabric: "Burda",
+    machine: "Fileteadora",
+    verifiedSource: "abbie_official",
+    operations: [
+      { operationName: "FILETE DE PANTALON CON POSTURA DE BOLSILLO", part: "pantalón", rateCop: 1000 },
+      { operationName: "POSTURA DE PRETINA", part: "pantalón", rateCop: 300 },
+    ],
+    notes: "Pantalón campana básico solo = $1.300/ud completo (2 ops: filete $1.000 + pretina $300 — verificado 12 dic 2026).",
   },
   {
     modelKey: "MAYA",
